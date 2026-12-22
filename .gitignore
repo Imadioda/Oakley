@@ -1,0 +1,42 @@
+# Environnement et outils locaux
+.venv/
+.oakley/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.idea/
+.DS_Store
+
+# Données, résultats et traces d'exécution
+data/
+results/
+work/
+.nextflow/
+.nextflow.log*
+*.sqlite*
+*.fastq*
+*.fq
+*.fq.gz
+*.bam
+*.bai
+*.cram
+*.sam
+*.fa
+*.fa.gz
+*.fasta*
+*.gtf*
+*.gff*
+
+# Uniquement les entrées fictives du test d'import
+!examples/demo/mock.fa
+!examples/demo/mock.gtf
+!examples/demo/reads/demo-[12][ab].fastq
+*.oakley.json
+
+/Oakley.app/
+
+# Local editor and agent tools
+/.agents/
+/skills-lock.json

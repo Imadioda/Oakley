@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Oakley</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+  <aside id="rail">
+    <div class="workspace">Bulk RNA-seq</div>
+    <nav id="nav" aria-label="Espace de travail"></nav>
+    <div class="projectLabel">Projets</div>
+    <nav id="projects" aria-label="Projets"></nav>
+    <div class="railFoot">
+      <button id="help" data-nav="help">Aide et raccourcis</button>
+      <div class="local"><i></i> Moteur local<small id="free"></small></div>
+    </div>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" aria-label="Menu" aria-expanded="false" aria-controls="rail">☰</button>
+      <button id="back" class="flat" hidden></button>
+      <h1 tabindex="-1"></h1>
+      <button id="new" class="primary" data-new><span>Nouvelle expérience</span></button>
+    </header>
+    <div id="page" aria-busy="true"><p>Ouverture de la bibliothèque…</p></div>
+  </main>
+  <div id="toast" role="alert" hidden></div>
+  <script src="/ui.js"></script>
+</body></html>

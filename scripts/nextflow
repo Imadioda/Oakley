@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+version="$(cat "$root/.nextflow-version")"
+export NXF_HOME="$root/.oakley/nxf"
+export NXF_VER="$version"
+export NXF_DISABLE_CHECK_LATEST=true
+export NXF_ANSI_LOG=false
+exec "$root/.oakley/bin/nextflow-$version" "$@"

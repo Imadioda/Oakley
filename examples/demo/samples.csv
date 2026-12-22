@@ -1,0 +1,5 @@
+sample_id,group,replicate,batch,fastq_r1,fastq_r2,cov_source
+A1,A,1,X,reads/demo-1a.fastq,,site_1
+A2,A,2,Y,reads/demo-2a.fastq,,site_2
+B1,B,1,X,reads/demo-1b.fastq,,site_2
+B2,B,2,Y,reads/demo-2b.fastq,,site_1

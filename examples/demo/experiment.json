@@ -1,0 +1,12 @@
+{
+  "project": {"project_id": "DEMO", "name": "Démonstration Oakley"},
+  "experiment_id": "EXP-01",
+  "name": "Essai d'import fictif",
+  "organism": "Fictif",
+  "samples_csv": "samples.csv",
+  "genome_version": "mock-v1",
+  "fasta": "mock.fa",
+  "annotation_version": "mock-annotation-v1",
+  "annotation": "mock.gtf",
+  "contrasts": [{"case": "B", "control": "A"}]
+}
