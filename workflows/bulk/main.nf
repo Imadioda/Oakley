@@ -1,3 +1,8 @@
+include { SALMON_INDEX; SALMON_QUANT; TXIMPORT } from './salmon'
+include { COUNT_BINS; EXON_TABLE } from './splicing'
+params.salmon = false
+params.bins = false
+params.transcriptome = null
 include { SAMPLE_QC; MULTIQC } from '../qc/processes'
 include { STAR_INDEX; MAP_READS } from '../align/processes'
 
@@ -54,6 +59,10 @@ process STATISTICS {
     path design
     path analysis
     path sets
+    path mapping
+    path estimates
+    path exons
+    path methods
     output:
     path 'analysis'
     script:
@@ -63,6 +72,8 @@ process STATISTICS {
 }
 
 workflow {
+    estimates = []
+    exons = file('exons.tsv').exists() ? file('exons.tsv') : []
     design = file(params.design_file, checkIfExists:true)
     if (params.source_kind == 'matrix') {
         matrix = file('counts.tsv', checkIfExists:true)
@@ -74,19 +85,34 @@ workflow {
             }
             SAMPLE_QC(samples, params.preprocess, params.min_length)
             MULTIQC(SAMPLE_QC.out.archives.mix(SAMPLE_QC.out.metrics).flatten().collect())
-            index = STAR_INDEX(file(params.fasta, checkIfExists:true), genes, params.reference)
             ready = params.preprocess ? SAMPLE_QC.out.cleaned : samples
-            MAP_READS(ready, index, file("${projectDir}/../qc/bin/validate_reads.py", checkIfExists:true))
-            bams = MAP_READS.out.map { d ->
-                tuple(d.name, d.resolve("aligned.bam"), params.samples.find { it.key == d.name }.reads.size() == 2)
+            if (params.salmon) {
+                idx = SALMON_INDEX(file(params.transcriptome, checkIfExists:true))
+                quant = SALMON_QUANT(ready, idx)
+                TXIMPORT(quant.collect(),file('tx2gene.tsv'),design,file("${projectDir}/import.R"))
+                matrix = TXIMPORT.out.matrix
+                estimates = TXIMPORT.out.txi
+            } else {
+                index = STAR_INDEX(file(params.fasta, checkIfExists:true), genes, params.reference)
+                MAP_READS(ready, index, file("${projectDir}/../qc/bin/validate_reads.py", checkIfExists:true))
+                bams = MAP_READS.out.map { d ->
+                    tuple(d.name, d.resolve("aligned.bam"), params.samples.find { it.key == d.name }.reads.size() == 2)
+                }
             }
         } else {
             bams = channel.fromList(params.samples).map { e ->
                 tuple(e.key, file(e.bam, checkIfExists:true), e.paired)
             }
         }
-        QUANTIFY(bams, genes, params.strand)
-        matrix = MATRIX(QUANTIFY.out.counts.collect(), design, file("${projectDir}/merge.py"))
+        if (!params.salmon) {
+            QUANTIFY(bams, genes, params.strand)
+            matrix = MATRIX(QUANTIFY.out.counts.collect(), design, file("${projectDir}/merge.py"))
+            if (params.bins) {
+                counts = COUNT_BINS(bams,file('bins.saf'),params.strand)
+                exons = EXON_TABLE(counts.collect(),file('bins.tsv'),design,file("${projectDir}/exons.py"))
+            }
+        }
     }
-    STATISTICS(matrix, design, file("${projectDir}/analysis.R"), file('sets.gmt', checkIfExists:true))
+    STATISTICS(matrix,design,file("${projectDir}/analysis.R"),file('sets.gmt'),file('annotation.tsv'),
+               estimates,exons,file("${projectDir}/methods.R"))
 }

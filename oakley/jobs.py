@@ -125,7 +125,7 @@ def tail(path):
 
 
 def work(key):
-    from .report import generate
+    from .report import generate, print_pdf
     folder=RUNS/key
     with (HOME/"machine.lock").open("a") as lock:
         while status(key)=="queued":
@@ -158,6 +158,16 @@ def work(key):
             raise ValueError(lines[-1][:600] if lines else "Erreur de calcul")
         print("Génération du rapport HTML",flush=True)
         generate(folder)
+        if json.loads((folder/"job.json").read_text())["study"].get("analysis",{}).get("pdf",True):
+            try:
+                print_pdf(folder)
+            except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+                print("PDF indisponible, rapport HTML conservé.",exc,flush=True)
+                path=folder/"results/run.json"
+                state=json.loads(path.read_text())
+                state["warnings"].append("Export PDF indisponible. Vérifier Chrome ou imprimer le rapport HTML.")
+                path.write_text(json.dumps(state,indent=2))
+                generate(folder)
         mark(key,"completed")
 
 

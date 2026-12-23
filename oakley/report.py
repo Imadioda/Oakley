@@ -92,6 +92,22 @@ def generate(root):
                          flags["WARN"],flags["FAIL"]])
         sections.append("<h2>Contrôle qualité</h2>"+table(["Clé","Lectures avant fastp","Après fastp","WARN","FAIL"],rows)
                         +"<p>Les indicateurs FastQC incluent tous les fichiers contrôlés. Consulter MultiQC pour les détails.</p>")
+    if fields.get("salmon"):
+        sections.append("<h2>Salmon et tximport</h2><p>Estimations par transcrit agrégées par gène. Les longueurs effectives sont prises en compte par DESeq2. La matrice arrondie seule ne permet pas de reproduire le modèle.</p>"+table(
+            ["Échantillon","Fragments","Quantifiés","Taux (%)"],[[run["samples"][k],v["num_processed"],v["num_mapped"],v["percent_mapped"]] for k,v in fields["salmon"].items()]))
+    if stats.get("network"):
+        result_section_title="<h2>WGCNA · principales connexions intramodulaires</h2>"
+        sections.append(result_section_title+table(["Gène A","Gène B","Module","Poids"],
+            [[r["geneA"],r["geneB"],r["module"],r["weight"]] for r in stats["network"][:10]]))
+    if stats.get("method"):
+        sections.append("<h2>Modèle</h2><p>"+esc(stats["method"])+" · "+esc(stats.get("design"))+"</p>")
+    if "annotated" in stats:
+        sections.append(f"<p>{stats['annotated']} gènes associés à un symbole dans la table d’annotation.</p>")
+    def result_section(data,title):
+        if data:
+            headers=list(data[0])
+            sections.append("<h2>"+esc(title)+"</h2>"+table(headers,[[r.get(k) for k in headers] for r in data]))
+    result_section(stats.get("modules"),"WGCNA · modules de coexpression, gris pour les gènes non classés")
     if "libraries" in stats:
         sections.append(f'<h2>{stats["genes"]} gènes dans la matrice</h2>'+table(["Échantillon","Somme des comptages"],
                          [[s["sample"],s["total"]] for s in stats["libraries"]]))
@@ -122,13 +138,19 @@ def generate(root):
         if item.get("enrichment"):
             sections.append("<h2>Surreprésentation</h2><p>"+esc(study["collection"])+" · Test hypergéométrique unilatéral, correction BH sur les ensembles représentés. Univers des gènes avec p ajustée. Les deux directions sont réunies.</p>"+table(
                 ["Ensemble","Taille","Gènes retenus","p ajustée"],[[r["term"],r["size"],r["hits"],f'{r["padj"]:.3g}'] for r in item["enrichment"]]))
+        result_section(item.get("gsea"),"GSEA · fgsea sur le classement signé")
+        result_section(item.get("splicing"),"Utilisation différentielle des exons · limma diffSplice")
     warning="".join(f"<li>{esc(w)}</li>" for w in run["warnings"])
     provenance=dict(options=opts,versions=run["versions"],design=stats.get("design"),experiment=study,
                     parameters=run["parameters"],inputs=manifest.get("files",manifest.get("inputs")))
+    if (out/"design.json").exists():
+        provenance["analysis"]=json.loads((out/"design.json").read_text())
+    if (out/"tximport-session.txt").exists():
+        provenance["tximport"]=(out/"tximport-session.txt").read_text()
     if (out/"analysis/session.txt").exists():
         provenance["R"]=(out/"analysis/session.txt").read_text()
     doc=f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>Oakley · {esc(study['name'])}</title>
-<style>body{{font:15px/1.55 -apple-system,sans-serif;max-width:820px;margin:42px auto;padding:0 24px;color:#213451}}h2{{margin:36px 0 12px}}h1{{line-height:1.15}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #dfe7ea;padding:7px}}th,b{{color:#007667}}p,li{{color:#536379}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}}svg,table{{break-inside:avoid}}h2{{break-after:avoid}}@media print{{body{{margin:0}}}}</style>
+<style>body{{font:15px/1.55 -apple-system,sans-serif;max-width:820px;margin:42px auto;padding:0 24px;color:#213451}}h2{{margin:36px 0 12px}}h1{{line-height:1.15}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #dfe7ea;padding:7px}}th,b{{color:#007667}}p,li{{color:#536379}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}}svg,table{{break-inside:avoid}}h2{{break-after:avoid}}@media print{{body{{margin:0;font-size:11px}}table{{break-inside:auto}}tr{{break-inside:avoid}}td{{overflow-wrap:anywhere}}}}</style>
 <b>OAKLEY &nbsp; / &nbsp; BULK RNA-SEQ</b><h1>{esc(study['name'])}</h1>
 <p>{esc(study['project'])} · {esc(study['organism'])} · {esc(root.name)}</p>
 <p>{esc(study.get('provenance',''))}</p>{''.join(sections)}
@@ -137,3 +159,40 @@ def generate(root):
 <h2>Provenance locale</h2><p>Ce document contient des chemins et des métadonnées. Les vérifier avant tout partage.</p>
 <pre>{esc(json.dumps(provenance,ensure_ascii=False,indent=2))}</pre></html>"""
     (out/"report.html").write_text(doc,encoding="utf-8")
+
+
+def print_pdf(folder):
+    """Render a generated local document with an isolated Chrome profile."""
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    browser=shutil.which("chromium") or shutil.which("google-chrome") or "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    out=Path(folder).resolve()/"results"
+    with tempfile.TemporaryDirectory(dir=out,prefix=".print-") as profile:
+        pdf=Path(profile)/"report.pdf"
+        args=[browser,"--headless","--disable-gpu","--disable-background-networking","--no-first-run",
+              "--disable-extensions","--no-pdf-header-footer",f"--user-data-dir={profile}",
+              f"--print-to-pdf={pdf}",(out/"report.html").as_uri()]
+        import time
+        def ready():
+            if not pdf.exists() or pdf.stat().st_size<256:return False
+            with pdf.open("rb") as f:
+                if f.read(5)!=b"%PDF-":return False
+                f.seek(-128,2)
+                return f.read().rstrip().endswith(b"%%EOF")
+        proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            env={k:v for k,v in os.environ.items() if k!="OAKLEY_TOKEN"})
+        try:
+            deadline=time.monotonic()+120
+            while proc.poll() is None and time.monotonic()<deadline and not ready():
+                time.sleep(.25)
+            if not ready():raise ValueError("Échec du rendu PDF par Chrome.")
+            pdf.replace(out/"report.pdf")
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()

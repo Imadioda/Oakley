@@ -4,11 +4,20 @@ import random
 from pathlib import Path
 
 
+def transcriptome(folder):
+    genome="".join((folder/"demo.fa").read_text().splitlines()[1:])
+    if len(genome)!=120000:raise ValueError("Génome de simulation incompatible")
+    target=folder/"transcripts.fa"
+    if not target.exists():
+        target.write_text("".join(f">T{i:03}\n{genome[i*500:i*500+440]}\n" for i in range(240)))
+
+
 def generate(folder):
     folder.mkdir(parents=True, exist_ok=False)
     rng = random.Random(6754)
     genome = "".join(rng.choices("ACGT",k=120000))
     (folder/"demo.fa").write_text(">simulation\n"+genome+"\n")
+    transcriptome(folder)
     gtf, samples = [], ["sample_id,group,replicate,fastq_r1,batch"]
     for i in range(240):
         gtf.append(f'simulation\toakley\texon\t{500*i+1}\t{500*i+440}\t.\t+\t.\tgene_id "G{i:03}"; transcript_id "T{i:03}";')

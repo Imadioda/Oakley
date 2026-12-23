@@ -28,5 +28,10 @@ fi
 chmod u+x "$target"
 if [[ ! -e .oakley/bulk-demo ]]; then
     .venv/bin/python scripts/demo_bulk.py
+elif [[ -f .oakley/bulk-demo/demo.fa && ! -f .oakley/bulk-demo/transcripts.fa ]]; then
+    .venv/bin/python -c 'from scripts.demo_bulk import Path, transcriptome; transcriptome(Path(".oakley/bulk-demo"))'
+fi
+if [[ ! -e .oakley/factorial-demo ]]; then
+    .venv/bin/python scripts/demo_extended.py
 fi
 .venv/bin/python -m oakley doctor

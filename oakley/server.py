@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import jobs
+from . import jobs, resources
 from .bulk import Study, Options, prepare
 from .demos import demo
 from .workflow import ROOT
@@ -25,7 +25,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -56,6 +56,40 @@ def javascript():
     return FileResponse(WEB/"ui.js",media_type="application/javascript")
 
 
+@app.get("/advanced.js")
+def advanced():
+    return FileResponse(WEB/"advanced.js",media_type="application/javascript")
+
+
+@app.get("/api/resources")
+def catalog():
+    return dict(items=resources.listing(),species=resources.SPECIES,libraries=resources.LIBRARIES)
+
+
+@app.post("/api/resources",status_code=202)
+def download_resource(req:resources.Resource):
+    return {"id":resources.launch(req)}
+
+
+@app.post("/api/resources/{key}/cancel")
+def cancel_download(key:str):
+    return resources.cancel(key)
+
+
+@app.post("/api/resources/{key}/sheet")
+def sheet(key:str,rows:dict[str,tuple[str,str,str]]):
+    return {"samples_csv":resources.sample_sheet(key,rows)}
+
+
+@app.get("/api/resources/{key}/file")
+def network_file(key:str):
+    folder=resources.directory(key)
+    rec=json.loads((folder/"status.json").read_text())
+    if rec["state"]!="completed" or rec["request"]["kind"]!="string":
+        raise HTTPException(404,"Réseau indisponible")
+    return FileResponse(folder/"network.tsv",filename="STRING-network.tsv")
+
+
 @app.get("/api/home")
 def home():
     return {**jobs.listing(),"free":round(shutil.disk_usage(ROOT).free/2**30,1),
@@ -63,8 +97,8 @@ def home():
 
 
 @app.get("/api/demo")
-def example(public:bool=False):
-    return demo(public)
+def example(public:bool=False,extended:bool=False):
+    return demo(public,extended)
 
 
 @app.post("/api/inspect")
@@ -147,7 +181,7 @@ def genes(key:str, contrast:int=Query(1,ge=1), search:str="",offset:int=Query(0,
     matched=0
     with path.open() as stream:
         for row in csv.DictReader(stream,delimiter="\t"):
-            if search.casefold() in row["gene_id"].casefold():
+            if search.casefold() in row["gene_id"].casefold() or search.casefold() in row.get("symbol","").casefold():
                 if offset<=matched<offset+50:
                     result.append(row)
                 matched+=1

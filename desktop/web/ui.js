@@ -30,8 +30,7 @@ const byId=id=>home.studies.find(s=>s.id===id);
 const jobsFor=id=>home.jobs.filter(r=>r.study_id===id);
 const fileUrl=(id,name)=>`/api/jobs/${id}/file?name=${encodeURIComponent(name)}`;
 const dl=(name,title="")=>`<button data-save="${esc(name)}" class="${title?'primary':'flat'}" title="Enregistrer ${esc(name)}">${download} ${esc(title)}</button>`;
-async function save(name){
-  let url=fileUrl(job.id,name);
+async function save(name, url=fileUrl(job.id,name)){
   if(bridge){let saved=await bridge.postMessage({action:"save",url,name});if(saved) toast("Fichier enregistré dans "+saved)}
   else{let a=document.createElement("a");a.href=URL.createObjectURL(await api(url,null,true));a.download=name.split("/").pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 }
@@ -39,6 +38,7 @@ async function save(name){
 const glyph={
   home:"M9 3h6m-5 0v7L4 19q-1 2 2 2h12q3 0 2-2l-6-9V3M7 14h10",
   history:"M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2",
+  resources:"M3 5a9 3 0 1 0 18 0 9 3 0 1 0-18 0v14a9 3 0 0 0 18 0V5M3 12a9 3 0 0 0 18 0",
   examples:"M3 5q5-2 9 1 4-3 9-1v15q-5-2-9 1-4-3-9-1zM12 6v15",
   help:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 4 3q-1 .4-1 2m0 3v.1",
   folder:"M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z",
@@ -56,7 +56,7 @@ const glyph={
 const sym=k=>icon(glyph[k]);
 const sources={fastq:"FASTQ",matrix:"Comptages",bam:"BAM"};
 const fileIcon=key=>`<span class="sourceIcon ${key}" aria-hidden="true">${sym(key)}</span>`;
-const labels={home:"Expériences",history:"Historique",examples:"Exemples",help:"Aide et raccourcis"};
+const labels={home:"Expériences",history:"Historique",resources:"Ressources",examples:"Exemples",help:"Aide et raccourcis"};
 const projects=()=>[...new Set(home.studies.map(s=>s.spec.project))];
 const fold=x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
 let searchText="",stateFilter="",origin="home",previousStudy,previewCache;
@@ -69,7 +69,7 @@ function menu(open){
 }
 $("#menu").onclick=()=>menu(!document.body.classList.contains("menuOpen"));
 function switchTo(v,label){
-  clearTimeout(timer);view=v;epoch++;menu(false);
+  clearTimeout(timer);page.onclick=null;view=v;epoch++;menu(false);
   page.setAttribute("aria-busy","false");
   $("h1").textContent=label;
   $("h1").focus({preventScroll:true});
@@ -79,7 +79,7 @@ function switchTo(v,label){
   $("#back").setAttribute("aria-label",$("#back").title);
   window.scrollTo(0,0);
   const navKey=labels[v]?v:origin;
-  $("#nav").innerHTML=["home","history","examples"].map(k=>`<button data-nav="${k}" ${k===navKey&&!(k==="home"&&filter)?'aria-current="page"':""}>${sym(k)}${labels[k]}</button>`).join("");
+  $("#nav").innerHTML=["home","history","resources","examples"].map(k=>`<button data-nav="${k}" ${k===navKey&&!(k==="home"&&filter)?'aria-current="page"':""}>${sym(k)}${labels[k]}</button>`).join("");
   $("#help").setAttribute("aria-current",String(v==="help"));
   $(".projectLabel").hidden=!home.studies.length;
   $("#projects").innerHTML=projects().map(p=>`<button ${filter===p&&navKey==="home"?'aria-current="page"':""} data-project="${esc(p)}">${sym("folder")}<span>${esc(p)}</span></button>`).join("");
@@ -154,6 +154,8 @@ function drawList(){
 function examples(){
   return `<div class="panel examples"><h2>Simulation RNA-seq</h2><p>Partez des FASTQ de six échantillons fictifs pour tester le parcours complet, du contrôle qualité au rapport.</p>
     <button data-demo="sim">${fileIcon("fastq")}Simulation FASTQ</button>
+    <hr><h2>Plan factoriel simulé</h2><p>Comparez les groupes au sein d’un tissu avec 24 échantillons fictifs. Essayez limma-voom, les modules WGCNA, l’utilisation des exons et GSEA.</p>
+    <button data-demo="extended">${fileIcon("matrix")}Plan factoriel</button>
     ${home.public?`<hr><h2>Expression différentielle chez la drosophile</h2><p>Explorez les comptages publics de pasilla et comparez les sept échantillons des groupes treated et untreated.</p><button data-demo="public">${fileIcon("matrix")}Matrice pasilla</button>`:""}</div>`
 }
 function showInfo(k){
@@ -225,25 +227,33 @@ function newStudy(s={},editing=false){
   <div id="checked"></div>`;
   function showFields(){
     const src=value("source");
+    $("#quantifier")?.closest("label").remove();
     $("#inputs").innerHTML=`<p>${src==="matrix"?"Le CSV contient sample_id, group, replicate et éventuellement batch. Le TSV commence par gene_id puis les identifiants des échantillons.":src==="fastq"?"Le CSV contient sample_id, group, replicate, fastq_r1 et, si nécessaire, fastq_r2 et batch. Chemins des lectures relatifs au CSV ou absolus.":"Choisissez le dossier contenant le run.json du module d’alignement et le dossier samples."}</p>
     <div class="grid section">${src==="bam"?pick("bam_dir","Dossier d’alignement",s.bam_dir,true):pick("samples_csv","Métadonnées des échantillons · CSV",s.samples_csv)}
     ${src==="matrix"?pick("matrix","Comptages bruts · TSV",s.matrix)+input("provenance","Provenance et méthode de comptage",s.provenance)+check("raw_counts","Je confirme des comptages bruts entiers, sans normalisation ni transformation.",s.raw_counts):
     src==="fastq"?pick("fasta","Génome · FASTA",s.fasta)+pick("annotation","Annotation · GTF pour le comptage",s.annotation)+input("genome_version","Version du génome",s.genome_version)+input("annotation_version","Version de l’annotation",s.annotation_version)+(s.source==="fastq"&&s.provenance?input("provenance","Provenance",s.provenance):""):""}</div>`;
+    $("#inputs .grid").insertAdjacentHTML("beforeend",advancedInputs(s,src));
+    if($("#quantifier"))$("#quantifier").onchange=()=>$("#cdnaBox").hidden=value("quantifier")!=="Salmon";
+    if($("#quantifier"))$("#entry .panel:first-child .grid").append($("#quantifier").closest("label"));
+    attachCatalog();
     $("#checked").innerHTML=""
   }
   showFields();
   const cached={};
+  let savedQuantifier=s.analysis?.quantifier||"featureCounts";
   let source=value("source");
   $("#source").onchange=()=>{
+    if($("#quantifier"))savedQuantifier=value("quantifier");
     cached[source]=[...$("#inputs").querySelectorAll("input")].map(e=>[e.id,e.value,e.checked]);
     source=value("source");showFields();
+    if($("#quantifier")){$("#quantifier").value=savedQuantifier;$("#quantifier").onchange()}
     for(const [id,v,checked] of cached[source]||[]){$("#"+id).value=v;$("#"+id).checked=checked}
   };
   $("#inputs").oninput=()=>$("#checked").innerHTML="";
   const spec=()=>({
     ...Object.fromEntries(["project","name","organism","source","samples_csv","matrix","bam_dir",
       "fasta","annotation","annotation_version","genome_version","gmt","collection"].map(k=>[k,value(k)])),
-    provenance:value("provenance"),
+    provenance:value("provenance"),analysis:analysisSpec(),
     raw_counts:!!$("#raw_counts")?.checked,
     batch:!!$("#batch")?.checked,
     contrasts:[...document.querySelectorAll(".contrast")].map(r=>({
@@ -270,9 +280,10 @@ function newStudy(s={},editing=false){
       <div class="sampleCheck">${table(["Échantillon","Groupe","Réplicat","Batch"],r.samples.map(x=>tr([x.id,x.group,x.replicate,x.batch||"—"].map(esc))).join(""))}</div>
       </div><div class="panel"><h2>Comparaisons</h2><p>Un log2FC positif indique une expression plus élevée dans le groupe étudié. Laissez les deux champs vides pour une analyse sans contraste.</p>
       <div id="contrasts"></div>${groups.length>1?'<button id="addContrast" class="flat">＋ Ajouter un contraste</button>':""}
-      ${check("batch","Inclure le batch dans le modèle DESeq2",s.batch)}
-      <details ${s.gmt?"open":""}><summary>Enrichissement facultatif · ensemble de gènes GMT</summary><div class="grid section">${pick("gmt","Ensembles au format GMT",s.gmt)}${input("collection","Collection et version",s.collection)}</div></details>
-      </div><div class="row spread footer"><button id="editInputs">${sym("back")}Modifier les données</button><button class="primary" id="create">Créer l’expérience</button></div>`;
+      ${check("batch","Inclure le batch dans le modèle",s.batch)}
+      </div>${analysisForm(s,r.samples.length)}<div class="row spread footer"><button id="editInputs">${sym("back")}Modifier les données</button><button class="primary" id="create">Créer l’expérience</button></div>`;
+      if(r.samples.length<15)$("#wgcna").disabled=true;
+      attachCatalog();
       function add(c={}){
         let options=val=>`<option value="">Choisir…</option>`+groups.map(g=>`<option ${g===val?"selected":""} value="${esc(g)}">${esc(g)}</option>`).join("");
         $("#contrasts").insertAdjacentHTML("beforeend",`<div class="pair contrast section"><label>Groupe étudié<select class="case">${options(c.case)}</select></label><label>Référence<select class="control">${options(c.control)}</select></label><button class="flat" style="flex:0" data-remove="1" title="Retirer ce contraste">×</button></div>`)
@@ -315,7 +326,7 @@ function study(id){
   page.innerHTML=`<div class="row spread context"><div class="row">${fileIcon(s.source)}${esc(s.organism)} · ${esc(s.project)}</div><button id="clone">${sym("copy")}Dupliquer et modifier</button></div>
     ${prev.length?`<div class="panel lastRun row spread"><div><div class="row"><h2>Dernière exécution</h2>${badge(prev[0].status)}</div><p>${modes[opt.mode]} · ${date(prev[0].created)}</p></div>${previewLink(prev[0])}</div>`:""}
     <div class="panel"><h2>Lancer une analyse</h2>
-    <p>${s.contrasts.length?esc(s.contrasts.map(c=>c.case+" vs "+c.control).join(" · "))+" · "+(s.batch?"batch + groupe":"groupe seul"):"Sans contraste. Dupliquez l’expérience pour ajouter une comparaison."}</p>
+    <p>${s.contrasts.length?esc(s.contrasts.map(c=>c.case+" vs "+c.control).join(" · "))+" · "+esc([...(s.batch?["batch"]:[]),...(s.analysis?.factors||[]),...(s.analysis?.numeric||[]),"groupe",...(s.analysis?.interaction?["interaction avec "+s.analysis.interaction+" au niveau "+s.analysis.level]:[])].join(" + ")):"Sans contraste. Dupliquez l’expérience pour ajouter une comparaison."}</p>
     <div class="grid">${select("mode","Étape finale",allowed,opt?.mode)}
     <div id="alphaBox">${input("alpha","Seuil de p ajustée",opt?.alpha||0.05,'type="number" step="0.01" min="0.001" max="0.99"')}</div>
     <div id="overhangBox">${input("overhang","Bases par côté de jonction · STAR",opt?.overhang||(s.organism==="Fictif"?59:100),'type="number" min="1"')}</div>
@@ -328,15 +339,17 @@ function study(id){
   $("#clone").onclick=()=>newStudy(s,true);
   function advice(){
     let mode=value("mode"),raw=s.source==="fastq",clean=raw&&$("#fastp").checked;
-    $("#alphaBox").hidden=mode!=="de";$("#overhangBox").hidden=!raw||mode==="qc";
-    $("#strandBox").hidden=s.source==="matrix"||["align","qc"].includes(mode);
+    const a=s.analysis||{},salmon=a.quantifier==="Salmon"&&!["qc","align"].includes(mode);
+    $("#alphaBox").hidden=mode!=="de";$("#overhangBox").hidden=salmon||!raw||mode==="qc";
+    $("#strandBox").hidden=salmon||s.source==="matrix"||["align","qc"].includes(mode);
     $("#fastpBox").hidden=!raw;$("#lenBox").hidden=!clean;
     const steps=raw?(mode!=="align"||clean?["FastQC",...(clean?["fastp","FastQC"]:[]),"MultiQC"]:[]):[s.source==="bam"?"BAM":"Comptages bruts"];
-    if(raw&&mode!=="qc")steps.push("STAR","Samtools");
-    if(s.source!=="matrix"&&!["align","qc"].includes(mode))steps.push("featureCounts");
+    if(raw&&mode!=="qc"&&!salmon)steps.push("STAR","Samtools");
+    if(s.source!=="matrix"&&!["align","qc"].includes(mode))steps.push(...(salmon?["Salmon","tximport"]:["featureCounts"]));
     if(["explore","de"].includes(mode))steps.push("PCA","Carte thermique");
-    if(mode==="de")steps.push("DESeq2",...(s.gmt?["Enrichissement"]:[]));
-    $("#advice").innerHTML=[...steps,"Rapport"].map(t=>`<span>${t}</span>`).join(sym("forward"))
+    if(["explore","de"].includes(mode)&&a.wgcna)steps.push("WGCNA");
+    if(mode==="de")steps.push(a.method||"DESeq2",...(s.gmt?["Enrichissement"]:[]),...(a.gsea?["GSEA"]:[]),...(a.splicing?["diffSplice"]:[]));
+    $("#advice").innerHTML=[...steps,"Rapport"].map(t=>`<span>${esc(t)}</span>`).join(sym("forward"))
   }
   $("#mode").onchange=advice;$("#fastp").onchange=advice;advice();
   $("#start").onclick=async()=>{
@@ -374,7 +387,7 @@ function renderJob(){
   if(!tabs[tab])tab=Object.keys(tabs)[0];
   page.innerHTML=`<div class="row spread context">
     <div class="row">${badge(d.state)}<span title="${job.id}">${modes[job.options.mode]} · ${date(job.created)}</span></div>
-    ${done?dl("results/report.html","Rapport HTML"):busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
+    ${done?`<div class="row">${dl("results/report.html","Rapport HTML")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
     ${job.error?note(job.error,"error"):""}
     <div class="tabs">${Object.entries(tabs).map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}" class="${v===tab?"selected":""}">${esc(t)}</button>`).join("")}</div>
     ${stats?.contrasts.length&&["summary","genes","plots"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${num(job.options.alpha)}</small></div>`:""}
@@ -398,10 +411,11 @@ function renderJob(){
     body.innerHTML=`<div class="stats">${stat("Échantillons",num(Object.keys(run.samples).length))}${stats?stat("Gènes",num(stats.genes)):stat("Fichiers",d.files.length)}
       ${c?stat("Avec p ajustée",num(c.tested))+stat("Hausse ↑",num(c.up))+stat("Baisse ↓",num(c.down)):stat("Tâches",d.steps.length)}</div>
       ${c?`<div class="resultSplit"><div class="panel"><div class="row spread"><h2>Expression différentielle</h2><button class="flat" data-tab="genes">Voir le tableau</button></div>
-        <p>Modèle ${esc(stats.design)}</p>
+        <p>${esc(stats.method||"DESeq2")} · ${esc(stats.design)}</p>
         ${table(["Gène","log2FC","p ajustée"],c.top.slice(0,5).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),fmt(r.padj)])).join(""))}</div>
         <div class="panel"><div class="row spread"><h2>Volcano plot</h2><button data-tab="plots" class="flat">Voir les figures</button></div><p>${esc(c.label)}</p><figure data-figure="volcano-${contrast}"></figure></div></div>`:""}
       ${c?.enrichment?.length?`<div class="panel"><h2>Enrichissement · ${esc(s.collection)}</h2>${table(["Ensemble","Taille","Retenus","p ajustée"],c.enrichment.map(r=>tr([esc(r.term),r.size,r.hits,fmt(r.padj)])).join(""))}</div>`:""}
+      ${extraTables(stats,c,metric)}
       ${al?`<div class="panel"><h2>Alignement STAR</h2>${table(["Échantillon","Unité","Entrées","Uniques","Multiples","Sans alignement"],Object.entries(al).map(([k,a])=>tr([esc(run.samples[k]),a.unit==="pairs"?"paires":"lectures",num(a.input),num(a.unique),num(a.multiple),num(a.unmapped)])).join(""))}</div>`:""}
       <div class="panel"><h2>Échantillons</h2>${table(["Clé","Identifiant",stats?"Comptages":"Lectures après fastp"],Object.entries(run.samples).map(([key,name],i)=>{
         let n=stats?.libraries[i]?.total??metric[key]?.fastp?.after_filtering?.total_reads;
@@ -420,11 +434,15 @@ function renderJob(){
       const svg=new DOMParser().parseFromString(fitScatter(await blob.text()),"image/svg+xml").documentElement;
       if(svg.localName!=="svg")throw Error("Figure indisponible");
       if(el.closest(".resultSplit"))svg.style.fontSize="17px";
-      if(el.isConnected)el.replaceChildren(svg)
+      if(el.isConnected){el.replaceChildren(svg);if(tab==="plots")interactivePlot(el,svg)}
     })
   }
   if(tab==="genes"){
-    offset=0;body.innerHTML=`<section class="panel"><div class="pair"><input id="search" placeholder="Rechercher un identifiant de gène…" aria-label="Recherche de gène">${dl("results/analysis/DEG-"+contrast+".tsv","Tableau TSV")}</div><div id="geneTable"></div></section>`;
+    offset=0;body.innerHTML=`<section class="panel"><div class="pair"><input id="search" placeholder="Identifiant ou symbole…" aria-label="Recherche de gène">${dl("results/analysis/DEG-"+contrast+".tsv","Tableau TSV")}</div><div id="geneTable"></div></section>`;
+    if(c?.top?.length){
+      $("#geneTable").insertAdjacentHTML("beforebegin",'<button class="flat section" id="stringFromGenes">Préparer une requête STRING avec les premiers gènes</button>');
+      $("#stringFromGenes").onclick=()=>showResources("string",c.top.map(r=>r.symbol||r.gene_id).join(" "))
+    }
     $("#search").oninput=()=>{offset=0;loadGenes()};loadGenes()
   }
   if(tab==="files"){
@@ -442,7 +460,7 @@ async function loadGenes(){
   let data=await api(`/api/jobs/${job.id}/genes?contrast=${contrast}&offset=${offset}&search=${encodeURIComponent(value("search"))}`);
   if(id!==queryId||!$("#geneTable"))return;
   $("#geneTable").innerHTML=`<div class="row spread section"><small>${num(data.total)} résultat${data.total===1?"":"s"} · ${data.total?offset+1:0} à ${offset+data.rows.length}</small><div class="tools"><button id="prev" aria-label="Page précédente" ${offset===0?"disabled":""}>←</button><button id="next" aria-label="Page suivante" ${offset+50>=data.total?"disabled":""}>→</button></div></div>`+
-    table(["Gène","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join(""));
+    table(["Gène","Symbole","Biotype","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join(""));
   $("#prev").onclick=()=>{offset-=50;loadGenes()};$("#next").onclick=()=>{offset+=50;loadGenes()}
 }
 document.addEventListener("click",async ev=>{
@@ -453,14 +471,16 @@ document.addEventListener("click",async ev=>{
       if(view==="form"&&$("#editInputs")){$("#editInputs").click();return}
       if(view==="job")study(selected.id);
       else if(view==="form"&&previousStudy)study(previousStudy);
+      else if(origin==="resources")await showResources();
       else if(["help","examples"].includes(origin))showInfo(origin);
       else await library(origin==="history",filter,true)
     }
     if(el.id==="new")newStudy();
     if(d.project)await library(false,d.project);
+    if(d.nav==="resources"){await showResources();return}
     if(d.nav){if(["examples","help"].includes(d.nav))showInfo(d.nav);else await library(d.nav==="history")}
     if(d.study){home=await api("/api/home");study(d.study)}
-    if(d.demo)newStudy(await api("/api/demo?public="+(d.demo==="public")));
+    if(d.demo)newStudy(await api("/api/demo?public="+(d.demo==="public")+"&extended="+(d.demo==="extended")));
     if(d.remove)el.closest(".contrast").remove();
     if(d.pick){
       if(!bridge){toast("Saisissez le chemin absolu dans le champ.");return}

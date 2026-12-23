@@ -2,6 +2,9 @@ options(warn=1, stringsAsFactors=FALSE)
 library(jsonlite)
 d <- fromJSON("design.json")
 meta <- d$samples
+source("methods.R")
+a <- d$analysis
+method <- a$method
 x <- read.delim("counts.tsv",check.names=FALSE,quote="",comment.char="",colClasses="character",na.strings=NULL)
 if (!identical(names(x),c("gene_id",meta$sample_id)) || !nrow(x) ||
     anyDuplicated(x[[1]]) || any(!nzchar(x[[1]]))) stop("Identifiants ou colonnes de la matrice incompatibles")
@@ -19,24 +22,25 @@ out <- list(genes=nrow(m), libraries=data.frame(sample=names(libs),total=unname(
 if(d$mode!="counts"){
     suppressPackageStartupMessages(library(DESeq2))
     if(any(libs==0) || ncol(m)<2 || nrow(m)<2) stop("Analyse impossible : matrice vide ou trop petite")
-    coldata <- data.frame(group=factor(meta$group),row.names=meta$sample_id)
-    formula <- ~1
-    if(d$mode=="de"){
-        formula <- ~group
-        if(d$batch){
-            coldata$batch <- factor(meta$batch)
-            formula <- ~batch+group
-        }
-        mm <- model.matrix(formula,coldata)
-        if(qr(mm)$rank!=ncol(mm) || nrow(mm)<=ncol(mm)) stop("Modèle non estimable")
-    }
-    out$design <- paste(deparse(formula),collapse="")
-    obj <- DESeqDataSetFromMatrix(m,coldata,formula)
+    design <- if(d$mode=="de")build_design(meta,a,d$batch) else
+        list(frame=data.frame(group=factor(meta$group),row.names=meta$sample_id),formula=~1)
+    out$design <- paste(deparse(design$formula),collapse="")
+    out$method <- if(d$mode=="de")method else "Exploration"
+    out$quantifier <- if(file.exists("txi.rds"))"Salmon + tximport" else "Comptages"
+    if(d$mode=="de")save_table(data.frame(sample=meta$sample_id,design$mm,check.names=FALSE),"model-matrix.tsv")
+    obj <- if(file.exists("txi.rds")){
+        DESeqDataSetFromTximport(readRDS("txi.rds"),design$frame,design$formula)
+    }else DESeqDataSetFromMatrix(m,design$frame,design$formula)
     obj <- estimateSizeFactors(obj)
     norm <- counts(obj,normalized=TRUE)
     save_table(data.frame(gene_id=rownames(norm),norm,check.names=FALSE),"normalized.tsv")
     logm <- log2(norm+1)
     variance <- apply(logm,1,var)
+    if(a$wgcna){
+        net <- network(logm,variance,a$power)
+        out$modules <- net$modules
+        out$network <- net$edges
+    }
     ids <- head(order(variance,decreasing=TRUE),500)
     ids <- ids[variance[ids]>0]
     if(length(ids)>=2){
@@ -51,12 +55,28 @@ if(d$mode!="counts"){
         out$heat <- list(genes=rownames(z),samples=colnames(z),z=unname(z))
     } else out$warnings <- c(out$warnings,"Variabilité insuffisante pour la PCA.")
     if(d$mode=="de"){
-        fit <- DESeq(obj,quiet=TRUE)
+        if(method=="DESeq2"){
+            fit <- DESeq(obj,quiet=TRUE)
+        }else{
+            test <- fit_counts(m,design$mm,method)
+        }
+        if(a$splicing)splice <- splice_fit(design$mm,meta$sample_id)
+        ann <- read.delim("annotation.tsv",colClasses="character",quote="",na.strings=NULL)
+        if(nzchar(a$interaction))out$design <- paste(out$design," / ",a$interaction,"=",a$level)
+        set_ids <- function(ids){
+            idx <- match(ids,ann$gene_id)
+            idx[is.na(idx)] <- match(sub("[.][0-9]+$","",ids[is.na(idx)]),ann$gene_id)
+            key <- ann$symbol[idx]
+            ifelse(is.na(key)|key=="",ids,key)
+        }
         sets <- strsplit(readLines("sets.gmt",warn=FALSE),"\t",fixed=TRUE)
         for(i in seq_len(nrow(d$contrasts))){
             comparison <- d$contrasts[i,]
-            r <- results(fit,contrast=c("group",comparison$case,comparison$control),alpha=d$alpha)
-            res <- data.frame(gene_id=rownames(r),as.data.frame(r))
+            v <- design$contrast(comparison$case,comparison$control)
+            if(method=="DESeq2"){
+                r <- results(fit,contrast=v,alpha=d$alpha)
+                res <- data.frame(gene_id=rownames(r),as.data.frame(r))
+            }else res <- test(v)
             res <- res[order(res$padj,res$pvalue),]
             save_table(res,paste0("DEG-",i,".tsv"))
             ok <- !is.na(res$padj)
@@ -65,8 +85,18 @@ if(d$mode!="counts"){
                          up=sum(sig & res$log2FoldChange>0), down=sum(sig & res$log2FoldChange<0),
                          top=head(res[ok,c("gene_id","log2FoldChange","padj")],50))
             if(length(sets)){
-                universe <- res$gene_id[ok]
-                hits <- res$gene_id[sig]
+                keys <- if(a$symbols)set_ids(res$gene_id) else res$gene_id
+                if(anyDuplicated(keys)){
+                    out$warnings <- c(out$warnings,"Symboles non uniques exclus des tests d’enrichissement.")
+                    keys[duplicated(keys)|duplicated(keys,fromLast=TRUE)] <- NA_character_
+                }
+                usable <- !is.na(keys)
+                universe <- keys[ok & usable]
+                hits <- keys[sig & usable]
+                if(a$gsea){
+                    res$key <- keys
+                    item$gsea <- ranked(res[usable,],sets,i)
+                }
                 if(!length(universe)) stop("Aucun gène avec p ajustée pour l'enrichissement")
                 ora <- do.call(rbind,lapply(sets,function(s){
                     members <- intersect(s[-c(1,2)],universe)
@@ -82,6 +112,7 @@ if(d$mode!="counts"){
                 save_table(ora,paste0("enrichment-",i,".tsv"))
                 item$enrichment <- head(ora,10)
             }
+            if(a$splicing)item$splicing <- splice(v,i)
             out$contrasts[[i]] <- item
         }
     }

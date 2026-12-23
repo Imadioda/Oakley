@@ -1,4 +1,4 @@
-# Running Oakley V1
+# Running Oakley
 
 Start with the [desktop build and walkthrough](../README.md#build-and-run). Run all commands from the repository root. The command-line examples below use new output paths. Choose a different path for each rerun.
 
@@ -13,7 +13,7 @@ The following versions describe the development machine. External bioinformatics
 | Read processing | FastQC 0.12.1, fastp 0.23.4 | Supply the command-line tools |
 | Aggregation | MultiQC 1.35 | `scripts/setup_qc.sh` installs under `.oakley/multiqc` and checks the QC toolchain |
 | Alignment and counting | STAR 2.7.10b, Samtools 1.3, featureCounts 2.1.1 | Supply the command-line tools |
-| Statistics | DESeq2 1.50.2, jsonlite | `scripts/setup_stats.R` installs missing packages and prints their versions |
+| Statistics | DESeq2 1.50.2, jsonlite, edgeR, limma, tximport, fgsea, WGCNA | `scripts/setup_stats.R` installs missing packages and prints their versions |
 
 The default tool directory is `~/miniconda3/envs/rnaseq/bin`. For a custom directory, set both environment variables before setup and start the executable from the same terminal. Replace the sample path with the directory containing the tools.
 
@@ -38,7 +38,7 @@ Supply a comma-separated UTF-8 file with one row per biological sample. The [exa
 | `group`, `replicate` | Unique pair within the experiment. Replicate numbers can repeat across groups. |
 | `fastq_r1`, `fastq_r2` | Read files. R1 is required for raw reads. Supply R2 for paired-end data. Omit both columns for a count matrix. |
 | `batch` | Optional batch identifier. Fill every row when fitting a batch effect. |
-| `tissue`, `dose`, `duration`, `cov_*` | Optional metadata. Include units where applicable. These fields are retained for context. Only group and optional batch enter the V1 model. |
+| `tissue`, `dose`, `duration`, `cov_*` | Optional metadata. Include units where applicable. These fields are retained for context. Add these columns explicitly in the [extended design](extended-analysis.md#analysis-decisions) to include them in the model. |
 
 Read paths may be absolute or relative to the CSV. Reference and annotation paths in the CLI experiment JSON are relative to that JSON file unless absolute. Oakley accepts gzip-compressed reads, references and annotations. Supported suffixes include `.fastq`, `.fq`, `.fa`, `.fasta`, `.fna`, `.gtf` and `.gff3`.
 
@@ -104,7 +104,7 @@ Desktop jobs live under `.oakley/library/runs/<run-id>/`. The top level holds th
 
 | Path | Contents |
 | --- | --- |
-| `report.html` | Standalone desktop report with figures, methods and warnings |
+| `report.html`, `report.pdf` | Standalone desktop report and optional PDF with figures, methods and warnings |
 | `manifest.oakley.json`, `params.json`, `run.json` | Input snapshot, Nextflow parameters, sample key mapping, tool versions and execution metrics |
 | `workflow.log`, `trace.tsv`, `work/` | Workflow messages, task records and work directories |
 | `multiqc_report.html`, `multiqc_data/`, `samples/` | Aggregated QC, FastQC archives, optional fastp reports and cleaned reads |

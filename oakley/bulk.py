@@ -13,6 +13,7 @@ from pydantic import Field
 
 from . import align, qc
 from .importer import check_design, load_experiment, read_samples, verify_manifest
+from .extensions import Analysis, annotate, design_rows, digest, prepare_annotation
 from .models import Contrast, Metadata, Model, Text
 from .workflow import NEXTFLOW, ROOT, execute, probe_versions, stage_reads
 
@@ -35,6 +36,7 @@ class Study(Model):
     batch: bool = False
     gmt: str = ""
     collection: str = ""
+    analysis: Analysis = Field(default_factory=Analysis)
 
 
 class Options(Model):
@@ -60,6 +62,17 @@ def local(name):
 
 def validate_design(study, samples, mode):
     warnings = check_design(study, samples)
+    design_rows(study,samples,mode)
+    a=study.analysis
+    if mode in ("counts","explore","de"):
+        if a.quantifier=="Salmon":
+            if study.source!="fastq" or not a.transcriptome:
+                raise ValueError("Salmon requiert des FASTQ et un FASTA de transcrits.")
+            if mode=="de" and a.method!="DESeq2":
+                raise ValueError("Salmon est intégré à DESeq2 via tximport.")
+            local(a.transcriptome)
+        if mode=="de" and a.splicing and (a.quantifier=="Salmon" or study.source=="matrix") and not a.exon_table:
+            raise ValueError("L’épissage nécessite des BAM ou un tableau de comptages par exon.")
     for s in samples:
         if re.search(r'[\t\n\r"]', s.sample_id):
             raise ValueError("Identifiant incompatible avec le TSV")
@@ -156,8 +169,15 @@ def collect(output,params,warnings):
             for entry in params["samples"]:
                 n=metrics["qc"][entry["key"]]["fastp"]["after_filtering"]["total_reads"]
                 entry["expected_count"]=n//len(entry["reads"])
-        metrics["align"]=align.collect_alignment(output,params,warnings)
-    if params["source_kind"]!="matrix":
+        if params.get("salmon"):
+            metrics["salmon"]={}
+            for e in params["samples"]:
+                key=e["key"]
+                meta=json.loads((output/"quantification"/key/"aux_info/meta_info.json").read_text())
+                metrics["salmon"][key]={k:meta.get(k) for k in ("num_processed","num_mapped","percent_mapped")}
+        else:
+            metrics["align"]=align.collect_alignment(output,params,warnings)
+    if params["source_kind"]!="matrix" and not params.get("salmon"):
         metrics["assignment"]={}
         for entry in params["samples"]:
             key=entry["key"]
@@ -168,6 +188,8 @@ def collect(output,params,warnings):
                 warnings.append(f"{key} : aucune assignation, vérifier GTF et orientation.")
             metrics["assignment"][key]=stats
     summary=json.loads((output/"analysis/summary.json").read_text())
+    annotate(output,summary)
+    (output/"analysis/summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2))
     notices=summary.get("warnings",[])
     warnings.extend([notices] if isinstance(notices,str) else notices)
     metrics["genes"]=summary["genes"]
@@ -194,13 +216,18 @@ def run(study,opts,root):
     env.update(R_LIBS_USER=str(ROOT/".oakley/R"),LC_ALL="en_US.UTF-8")
     if os.getenv("OAKLEY_ALIGN_BIN"):
         env["PATH"]+=os.pathsep+os.environ["OAKLEY_ALIGN_BIN"]
+    a=study.analysis
+    salmon=a.quantifier=="Salmon"
+    if salmon:
+        env["SALMON_NO_VERSION_CHECK"]="1"
+        env["PATH"]=str(ROOT/".oakley/salmon/bin")+os.pathsep+env["PATH"]
     tools=[str(NEXTFLOW),"Rscript"]
     if study.source!="matrix":
-        tools+=["featureCounts"]
+        tools+=["salmon" if salmon else "featureCounts"]
     if study.source=="fastq":
-        tools+=["STAR","samtools","fastqc","multiqc"]+(["fastp"] if opts.preprocess else [])
+        tools+=([] if salmon else ["STAR","samtools"])+["fastqc","multiqc"]+(["fastp"] if opts.preprocess else [])
     versions=probe_versions(env,tools)
-    params=dict(source_kind=study.source,strand=opts.strand,preprocess=opts.preprocess,min_length=opts.min_length)
+    params=dict(salmon=salmon,source_kind=study.source,strand=opts.strand,preprocess=opts.preprocess,min_length=opts.min_length)
     labels={f"S{i:04d}":s.sample_id for i,s in enumerate(manifest.samples,1)}
     entries=[{"key":k} for k in labels]
     inputs=output/"inputs"
@@ -210,12 +237,21 @@ def run(study,opts,root):
         annotation=next(f.path for f in manifest.files if f.role=="annotation")
         if study.source=="fastq":
             fasta=next(f.path for f in manifest.files if f.role=="fasta")
-            ref=align.reference_params(fasta,annotation,opts.overhang)
+            if salmon:
+                tx=local(a.transcriptome)
+                params["transcriptome"]="inputs/cdna.fa"+(".gz" if tx.suffix.lower()==".gz" else "")
+                if not tx.name.lower().endswith((".fa",".fasta",".fna",".fa.gz",".fasta.gz",".fna.gz")):
+                    raise ValueError("FASTA de transcrits requis pour Salmon.")
+                ref={"bases":0,"index_ram":0}
+            else:
+                ref=align.reference_params(fasta,annotation,opts.overhang)
             index=8*ref["bases"]
             if index>ref["index_ram"] or index+sum(f.size_bytes for f in manifest.files)>shutil.disk_usage(output).free:
                 raise ValueError("Ressources locales insuffisantes pour cette référence ou ces fichiers")
             params["reference"]=ref
             entries,labels=stage_reads(manifest,inputs)
+            if salmon:
+                (output/params["transcriptome"]).symlink_to(tx)
             params["fasta"]="inputs/reference.fa"+(".gz" if fasta.suffix.lower()==".gz" else "")
             (output/params["fasta"]).symlink_to(fasta)
         else:
@@ -226,9 +262,15 @@ def run(study,opts,root):
                 (output/e["bam"]).symlink_to(local(Path(study.bam_dir)/"samples"/key/"aligned.bam"))
         params["annotation"]="inputs/annotation.gtf"+(".gz" if annotation.suffix.lower()==".gz" else "")
         (output/params["annotation"]).symlink_to(annotation)
+    annotation_source=local(a.gene_map) if study.source=="matrix" and a.gene_map else (
+        annotation if study.source!="matrix" else None)
+    prepare_annotation(output,annotation_source,salmon)
     design=dict(mode=opts.mode,alpha=opts.alpha,batch=study.batch,
-        contrasts=[c.model_dump() for c in study.contrasts],
-        samples=[dict(key=k,sample_id=s.sample_id,group=s.group,batch=s.batch or "") for k,s in zip(labels,manifest.samples)])
+        contrasts=[c.model_dump() for c in study.contrasts],analysis=a.model_dump(),
+        samples=design_rows(study,manifest.samples,opts.mode))
+    sources=[annotation_source,tx if salmon else None,study.gmt if opts.mode=="de" else None,
+             a.exon_table if opts.mode=="de" and a.splicing else None]
+    design["hashes"]={str(f):digest(local(f)) for f in sources if f}
     (output/"design.json").write_text(json.dumps(design,indent=2))
     gmt=output/"sets.gmt"
     if study.gmt and opts.mode=="de":
@@ -238,6 +280,12 @@ def run(study,opts,root):
         gmt.write_text(content)
     else:
         gmt.touch()
+    if opts.mode=="de" and a.splicing and a.exon_table:
+        (output/"exons.tsv").symlink_to(local(a.exon_table))
+    params["bins"]=opts.mode=="de" and a.splicing and not a.exon_table
+    if params["bins"]:
+        from .extensions import flatten_exons
+        flatten_exons(output,annotation)
     print("Exécution locale Nextflow",flush=True)
     execute("bulk",output,manifest,entries,labels,params,env,versions,collect)
 

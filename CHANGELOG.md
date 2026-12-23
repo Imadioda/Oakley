@@ -1,0 +1,31 @@
+# Oakley changelog
+
+## [v2](https://github.com/Imadioda/Oakley/releases/tag/v2) · 2026-12-23
+
+Oakley v2 adds public data imports, more ways to quantify RNA and test group differences, and interactive figures. The app still runs locally on macOS and uses Nextflow for background execution.
+
+### New in v2
+
+- **Public resources.** Import compatible GEO count tables, retrieve public SRA and ENA reads through ENA, and download Ensembl references. Oakley records source URLs and file checksums.
+- **Quantification and annotation.** Choose Salmon with tximport and DESeq2 as an alternative to STAR and featureCounts. Add gene symbols, biotypes and chromosomes from compatible annotations.
+- **Experimental design.** Use edgeR or limma-voom with conventional gene counts, alongside the existing DESeq2 option. Add categorical and numeric covariates and compare groups at a selected level of an interaction.
+- **Interpretation.** Use GO, KEGG and Reactome collections, run preranked GSEA, test differential exon usage with limma diffSplice or explore WGCNA modules. STRING queries require explicit consent.
+- **Figures and reports.** Zoom and change palettes, open genes from volcano plots and generate optional PDF reports. HTML reports remain available if PDF rendering fails.
+- **Examples.** Try the new 24-sample factorial simulation under **Exemples → Plan factoriel**.
+
+### Upgrading
+
+This is a source release for macOS. Follow the [upgrade instructions](https://github.com/Imadioda/Oakley/blob/v2/README.md#upgrading-from-v1) to install the additional R packages and rebuild the app. Salmon needs a separate environment. Automatic PDF export requires Chrome or Chromium.
+
+### Known limitations
+
+- Keep a versioned copy of your sample CSV. Oakley reads it again when the job starts, so edits after validation can change group assignments.
+- Check the STRING taxon before submitting identifiers. It defaults to human even for non-human studies.
+- Use the full differential expression tables for gene lists. Large volcano plots can omit significant genes. The legend can retain the original colors after a palette change.
+- Review the warnings in **Synthèse** and the MultiQC report even when a run finishes successfully. Some input errors surface only after launch.
+
+[Extended analysis guide](https://github.com/Imadioda/Oakley/blob/v2/docs/extended-analysis.md) · [Full comparison with v1](https://github.com/Imadioda/Oakley/compare/v1...v2)
+
+## [v1](https://github.com/Imadioda/Oakley/tree/v1)
+
+The initial macOS release introduced local experiment management, quality control, STAR alignment, featureCounts, exploratory analysis, DESeq2, gene set over-representation testing, SVG figures and HTML reports.

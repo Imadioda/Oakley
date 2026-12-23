@@ -109,7 +109,7 @@ final class Oakley: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScr
               message.frameInfo.securityOrigin.port==port, let req=message.body as? [String:String] else {
             replyHandler(nil,"Origine refusée");return
         }
-        if req["action"]=="save", let route=req["url"], route.hasPrefix("/api/jobs/"),
+        if req["action"]=="save", let route=req["url"], (route.hasPrefix("/api/jobs/") || route.hasPrefix("/api/resources/")),
            let url=URL(string:"http://127.0.0.1:\(port)"+route), url.path.hasSuffix("/file") {
             let panel=NSSavePanel()
             panel.nameFieldStringValue=(req["name"] ?? "Oakley").components(separatedBy:"/").last!

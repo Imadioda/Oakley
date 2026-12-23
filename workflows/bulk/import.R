@@ -1,0 +1,11 @@
+library(tximport)
+design <- jsonlite::fromJSON("design.json")
+files <- setNames(file.path(design$samples$key,"quant.sf"), design$samples$sample_id)
+mapping <- read.delim("tx2gene.tsv", colClasses="character", na.strings=NULL)
+ids <- sub("\\.[0-9]+$", "", read.delim(files[1],colClasses="character",na.strings=NULL)$Name)
+if(anyDuplicated(ids) || !all(ids %in% mapping$transcript_id)) stop("GTF et transcriptome incompatibles")
+txi <- tximport(files,type="salmon",tx2gene=mapping,ignoreTxVersion=TRUE,countsFromAbundance="no")
+saveRDS(txi,"txi.rds")
+write.table(data.frame(gene_id=rownames(txi$counts),round(txi$counts),check.names=FALSE),
+            "counts.tsv",sep="\t",quote=FALSE,row.names=FALSE)
+writeLines(capture.output(sessionInfo()),"tximport-session.txt")
