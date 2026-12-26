@@ -14,6 +14,7 @@ from pydantic import Field
 from . import align, qc, plans
 from .importer import check_design, load_experiment, read_samples, verify_manifest
 from .extensions import Analysis, annotate, design_rows, digest, prepare_annotation
+from .pipeline import Pipeline, STATISTICS
 from .models import Contrast, Metadata, Model, Text
 from .workflow import NEXTFLOW, ROOT, execute, probe_versions, stage_reads
 
@@ -40,6 +41,7 @@ class Study(Model):
 
 
 class Options(Model):
+    pipeline: Pipeline | None = None
     mode: Literal["qc","align","counts","explore","de"] = "de"
     preprocess: bool = False
     min_length: int = Field(default=15, ge=1, le=10000)
@@ -274,6 +276,8 @@ def run(study,opts,root,revision=None):
     design=dict(mode=opts.mode,alpha=opts.alpha,batch=study.batch,
         contrasts=[c.model_dump() for c in study.contrasts],analysis=a.model_dump(),
         samples=design_rows(study,manifest.samples,opts.mode))
+    if opts.pipeline:
+        design["steps"] = [step for step in opts.pipeline.steps if step in STATISTICS]
     sources=[annotation_source,tx if salmon else None,study.gmt if opts.mode=="de" else None,
              a.exon_table if opts.mode=="de" and a.splicing else None]
     design["hashes"]={str(f):digest(local(f)) for f in sources if f}

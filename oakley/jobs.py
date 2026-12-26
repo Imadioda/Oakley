@@ -14,7 +14,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import plans
-from .bulk import Study, prepare
+from .bulk import Study, prepare, validate_design, local
+from .models import Metadata, Sample
 from .workflow import ROOT
 
 HOME = Path(os.environ.get("OAKLEY_HOME", ROOT / ".oakley/library")).resolve()
@@ -45,6 +46,10 @@ def init():
             family TEXT NOT NULL, parent_id TEXT REFERENCES studies(id),
             number INTEGER NOT NULL, plan TEXT NOT NULL,
             UNIQUE(family, number));
+        CREATE TABLE IF NOT EXISTS pipeline_templates(
+            id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, created REAL, options TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS pinned_studies(
+            family TEXT PRIMARY KEY REFERENCES studies(id));
         CREATE TABLE IF NOT EXISTS jobs(
             id TEXT PRIMARY KEY, study_id TEXT REFERENCES studies(id),
             created REAL, updated REAL, status TEXT, options TEXT, error TEXT, pid INTEGER);
@@ -90,9 +95,26 @@ def create(study, expected=None, parent_id=None):
     return key
 
 
+def set_pinned(key: str, pinned: bool):
+    """Store a library preference independently of immutable study versions."""
+    with db() as c:
+        row = c.execute("""SELECT COALESCE(v.family,s.id) FROM studies s
+                           LEFT JOIN study_versions v ON v.study_id=s.id WHERE s.id=?""",
+                        (key,)).fetchone()
+        if not row:
+            raise ValueError("Expérience introuvable")
+        if pinned:
+            c.execute("INSERT OR IGNORE INTO pinned_studies(family) VALUES (?)", (row[0],))
+        else:
+            c.execute("DELETE FROM pinned_studies WHERE family=?", (row[0],))
+        return row[0]
+
+
 def listing():
     with db() as c:
-        studies=[{**dict(r), "spec": json.loads(r["spec"])} for r in c.execute("""
+        pins = {row[0] for row in c.execute("SELECT family FROM pinned_studies")}
+        studies=[{**dict(r), "spec": json.loads(r["spec"]), "pinned": r["family"] in pins}
+                 for r in c.execute("""
             SELECT s.id,s.created,s.spec,v.number AS revision,v.parent_id,COALESCE(v.family,s.id) AS family
             FROM studies s LEFT JOIN study_versions v ON v.study_id=s.id ORDER BY s.created DESC""")]
         jobs=[{**dict(r),"options":json.loads(r["options"])} for r in c.execute(
@@ -121,9 +143,30 @@ def cancel(key):
                   (time.time(),key))
 
 
-def launch(study_id,options):
-    key=uuid.uuid4().hex
-    folder=RUNS/key
+def pipeline_templates():
+    with db() as c:
+        return [{**dict(row), "options": json.loads(row["options"])} for row in
+                c.execute("SELECT * FROM pipeline_templates ORDER BY created DESC")]
+
+
+def save_template(name, options):
+    if not options.pipeline:
+        raise ValueError("Le modèle doit décrire les étapes.")
+    options.pipeline.check(options.mode, options.preprocess)
+    name = name.strip()
+    if not 1 <= len(name) <= 80:
+        raise ValueError("Le nom doit contenir de 1 à 80 caractères.")
+    key = uuid.uuid4().hex
+    with db() as c:
+        try:
+            c.execute("INSERT INTO pipeline_templates VALUES(?,?,?,?)",
+                      (key, name, time.time(), options.model_dump_json()))
+        except sqlite3.IntegrityError as exc:
+            raise ValueError("Un modèle porte déjà ce nom. Choisissez un autre nom.") from exc
+    return key
+
+
+def check_run(study_id, options):
     with db() as c:
         found=c.execute("""SELECT s.spec, v.* FROM studies s
             LEFT JOIN study_versions v ON v.study_id=s.id WHERE s.id=?""",(study_id,)).fetchone()
@@ -133,8 +176,27 @@ def launch(study_id,options):
             raise ValueError("Expérience antérieure au versionnement. Vérifiez le plan dans une nouvelle version.")
         revision = dict(study_id=study_id, family=found["family"], number=found["number"],
                         parent_id=found["parent_id"], plan=json.loads(found["plan"]))
-        spec = json.loads(found["spec"])
-        plans.verify(Study(**spec), revision)
+    study = Study.model_validate_json(found["spec"])
+    plans.verify(study, revision)
+    warnings = []
+    if options.pipeline:
+        options.pipeline.check(options.mode, options.preprocess)
+        study = options.pipeline.apply(study)
+        model = Metadata if study.source == "matrix" else Sample
+        samples = [model.model_validate(x) for x in revision["plan"]["samples"]]
+        warnings = validate_design(study, samples, options.mode)
+        if study.gmt:
+            local(study.gmt)
+        if study.analysis.splicing and study.analysis.exon_table:
+            local(study.analysis.exon_table)
+    return study.model_dump(mode="json"), revision, warnings
+
+
+def launch(study_id,options):
+    key=uuid.uuid4().hex
+    folder=RUNS/key
+    spec, revision, _ = check_run(study_id, options)
+    with db() as c:
         folder.mkdir(mode=0o700)
         request={"study":spec,"options":options.model_dump(),"revision":revision}
         (folder/"job.json").write_text(json.dumps(request,indent=2))

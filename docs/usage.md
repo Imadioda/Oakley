@@ -2,6 +2,15 @@
 
 Start with the [desktop build and walkthrough](../README.md#build-and-run). Run all commands from the repository root. The command-line examples below use new output paths. Choose a different path for each rerun.
 
+## Experiment library
+
+Open **Expériences** to see one row per experiment. The row shows the newest matching version and its own last run. Expand the version count on the right to open earlier versions. Independent experiments keep separate rows even if they have the same name.
+
+- Pin a row with the pin on its left. Pins apply to the entire experiment, including future versions, and persist in the local library. Use the pin beside the sort menu to see pinned experiments only.
+- Search by name, project, organism, input type, version or last analysis. Filtering happens before grouping, so searching for a previous name still finds the corresponding version.
+- Choose recent activity, creation date or alphabetical order. Recent activity includes runs on earlier matching versions.
+- Open an active run with **Suivre**. For a list of individual runs, open **Historique**. Search and filter there, then use the back arrow from a run to return to the same list.
+
 ## Desktop workspace
 
 Use the sidebar button or Command + backslash to hide the project list. In a narrow window, press Escape to dismiss the sidebar. Open an experiment and use the arrow keys while focused on a tab to switch sections.
@@ -14,6 +23,18 @@ Use the sidebar button or Command + backslash to hide the project list. In a nar
 | Résultats | Open an execution to review its summary, figures, genes, files or log. Available sections depend on the execution. |
 
 Switching between these tabs keeps the current settings until you leave the experiment or open a run. Only **Lancer l’analyse** submits a job. Use **Créer une version** to revise an experimental design or revalidate a V2 archive. Earlier results stay attached to their original version.
+
+## Visual pipeline editor
+
+Open **Pipeline** on a versioned experiment. In **Exemples → Plan factoriel**, try moving the differential expression block above exploration. Select the step and use the arrows in its side panel, or drag the step onto a highlighted target. The arrows at the bottom of the window only change the selection.
+
+1. Choose **Étape finale** or **Ajouter**. The editor includes required upstream stages. The input type, reference and downstream dependencies constrain the available tools.
+2. Select a step to edit its settings. Use **Retirer** on optional steps, or shorten the pipeline to remove a required downstream stage. **Plan expérimental** keeps the original design. Per-run overrides are recorded with the job.
+3. Choose **Vérifier le plan**. Oakley checks the route, saved sample assignments and required module inputs. File contents, model rank, available resources and tool execution can still lead to warnings or errors during the run.
+4. Open **Modèles**, enter a unique name and save. To reuse a template, open a compatible experiment and select the saved model there. Templates store named operations and settings locally in SQLite. They take paths, contrasts and covariates from the destination experiment. Switching experiments discards unsaved edits.
+5. Choose **Lancer l’analyse** to submit. Oakley rechecks the plan and stores its effective settings in the job and report. Nextflow handles scheduling and may run independent preprocessing tasks in parallel. Within its R task the selected order controls exploration, coexpression and the differential expression block. Enrichment and exon tests stay inside that block and can swap order per contrast.
+
+Only the built-in modules are available. For a different input, reference, collection, comparison or covariate, create a version and validate it first. Previous results remain accessible.
 
 ## Environment
 

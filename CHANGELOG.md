@@ -1,5 +1,21 @@
 # Oakley changelog
 
+## v3.4 · Development branch
+
+- Edit built-in pipelines visually. Reorder independent statistical blocks by dragging or using the side panel, adjust methods and thresholds, and validate the plan before launch.
+- Save templates locally and apply them to compatible experiments. Each run records the selected order and settings.
+- Explore the [editor walkthrough](README.md#try-the-editor) with the 24-sample factorial example.
+
+## v3.3 · Experiment library
+
+- Group revisions by experiment, pin frequently used experiments and search by previous names or project.
+- Track running jobs from the library and keep history filters when returning from results.
+
+## v3.1–3.2 · Sample plans and workspace
+
+- Save validated sample plans with each revision and reopen earlier experiments as read-only archives.
+- Navigate the experiment through four tabs, inspect stage inputs and outputs, and collapse the sidebar on smaller screens.
+
 ## [v2](https://github.com/Imadioda/Oakley/releases/tag/v2) · 2026-12-23
 
 Oakley v2 adds public data imports, more ways to quantify RNA and test group differences, and interactive figures. The app still runs locally on macOS and uses Nextflow for background execution.

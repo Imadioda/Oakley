@@ -37,6 +37,9 @@ async function save(name, url=fileUrl(job.id,name)){
 }
 
 const glyph={
+  pin:"M15 3l6 6-3 1-4 5v4l-1 1-9-9 1-1h4l5-4zM8 16l-5 5",
+  sort:"M4 5h16M4 11h10M4 17h5m8-5v9m-3-3 3 3 3-3",
+  layers:"M3 8l9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5",
   settings:"M3 6h6m4 0h8M3 12h11m4 0h3M3 18h3m4 0h11M13 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
   close:"M6 6l12 12M6 18 18 6",
   qc:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-6",
@@ -96,7 +99,8 @@ function switchTo(v,label){
   $("h1").focus({preventScroll:true});
   $("#new").hidden=["job","study","form"].includes(v);
   $("#back").hidden=!$("#new").hidden;
-  $("#back").title=v==="job"?"Revenir à l’expérience":v==="form"&&previousStudy?"Revenir à l’expérience":labels[origin];
+  const returnsToStudy=(v==="job"&&origin!=="history")||(v==="form"&&previousStudy);
+  $("#back").title=returnsToStudy?"Revenir à l’expérience":labels[origin];
   $("#back").setAttribute("aria-label",$("#back").title);
   window.scrollTo(0,0);
   const navKey=labels[v]?v:v==="form"?origin:"home";
@@ -124,10 +128,11 @@ function fitScatter(svg){
 async function preview(j){
   const target=$("#recent");
   if(!target||!j)return;
-  const s=byId(j.study_id).spec;
-  const simple=`<div class="recentLine">Dernière analyse ${badge(j.status)}</div>
-    <h2>${esc(s.name)}</h2>`;
-  target.innerHTML=`<div>${simple}<p>${modes[j.options.mode]} · ${date(j.created)}</p>${previewLink(j)}</div>`;
+  const item=byId(j.study_id),s=item.spec;
+  const simple=`<div class="recentLine">Dernière analyse ${badge(j.status)}<span>${date(j.created)}</span></div>
+    <h2>${esc(s.name)}</h2><small>${esc(s.project)} · ${revisionLabel(item)}</small>`;
+  target.classList.add("textPreview");
+  target.innerHTML=`<div>${simple}<p>${modes[j.options.mode]}</p></div>${previewLink(j)}`;
   if(j.status!=="completed")return;
   try{
     if(previewCache?.id!==j.id){
@@ -143,34 +148,17 @@ async function preview(j){
       previewCache={id:j.id,c,svg};
     }
     if(!target.isConnected)return;
+    target.classList.remove("textPreview");
     const {c,svg}=previewCache;
     const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
     target.innerHTML=`<div>${simple}${c?`<p>${esc(c.label)} · p ajustée &lt; ${num(j.options.alpha)}</p>
-      <div class="directions"><span class="up">${num(c.up)} en hausse</span><span class="down">${num(c.down)} en baisse</span></div>`:`<p>${modes[j.options.mode]} · ${date(j.created)}</p>`}
+      <div class="directions"><span class="up">${num(c.up)} en hausse</span><span class="down">${num(c.down)} en baisse</span></div>`:`<p>${modes[j.options.mode]}</p>`}
       ${previewLink(j)}</div>
       <button class="previewPlot" data-job="${j.id}" data-plot title="Ouvrir les figures"><img alt="${c?"Volcano plot du premier contraste":"Analyse en composantes principales"}"></button>`;
     const img=target.querySelector("img");
     img.onload=img.onerror=()=>URL.revokeObjectURL(url);
     img.src=url
   }catch(e){if(target.isConnected)toast("Aperçu indisponible. "+e.message)}
-}
-function drawList(){
-  const q=fold(searchText);
-  const studies=home.studies.filter(({id,spec:s})=>{
-    const status=jobsFor(id)[0]?.status||"ready";
-    return (!filter||s.project===filter)&&(!stateFilter||(stateFilter==="active"?active(status):status===stateFilter))
-      &&fold([s.name,s.organism,s.project,sources[s.source]].join(" ")).includes(q)
-  });
-  $("#count").textContent=studies.length;
-  if($("#recent"))$("#recent").hidden=!!(q||stateFilter);
-  $("#studyList").innerHTML=studies.length?`<div class="listHead studyRow"><span>Expérience</span><span>Projet</span><span>Entrée</span><span>Dernière analyse</span><span>État</span></div>`+studies.map(({id,spec:s})=>{
-    const j=jobsFor(id)[0];
-    return `<button class="studyRow" data-study="${id}">
-      <span class="studyName">${fileIcon(s.source)}<span><strong>${esc(s.name)}</strong><small>${esc(s.organism)} · ${revisionLabel(byId(id))}</small></span></span>
-      <span>${esc(s.project)}</span><span>${sources[s.source]}</span>
-      <span>${j?date(j.created):"Aucune"}</span>${badge(j?.status)}${sym("forward")}</button>`
-  }).join(""):`<div class="quiet">Aucune expérience ne correspond à ces critères.<button class="flat" id="reset">Effacer les filtres</button></div>`;
-  if($("#reset"))$("#reset").onclick=()=>{searchText=stateFilter="";$("#query").value=$("#stateFilter").value="";drawList()};
 }
 function examples(){
   return `<div class="panel examples"><h2>Simulation RNA-seq</h2><p>Partez des FASTQ de six échantillons fictifs pour tester le parcours complet, du contrôle qualité au rapport.</p>
@@ -185,50 +173,15 @@ function showInfo(k){
     `<div class="panel help"><h2>Démarrer une analyse</h2>
     <p>Choisissez <b>Nouvelle expérience</b> pour utiliser vos données ou ouvrez les <button class="flat" data-nav="examples">Exemples</button> pour essayer un jeu fourni.</p>
     <p>Vérifiez les échantillons puis choisissez les groupes à comparer. Créez l’expérience et sélectionnez l’étape à atteindre. L’analyse démarre uniquement avec <b>Lancer l’analyse</b>.</p>
+    <h2>Organiser la bibliothèque</h2>
+    <p>L’épingle place une expérience en tête de liste, y compris ses futures versions. Le bouton à droite indique le nombre de versions visibles. Ouvrez-le pour retrouver les précédentes. Les filtres s’appliquent à chaque version avant leur regroupement.</p>
     <h2>Retrouver les résultats</h2><p>Dans <button class="flat" data-nav="history">Historique</button> ouvrez une exécution pour suivre sa progression, lire son journal ou télécharger un fichier. Le rapport HTML peut être imprimé en PDF depuis le navigateur.</p>
     <h2>Parcourir une expérience</h2><p>Consultez les données et le plan enregistrés, puis sélectionnez une étape dans Pipeline pour afficher ses entrées et sorties. Résultats réunit les exécutions de cette version. Une archive V2 reste consultable. Utilisez Créer une version pour la relancer.</p>
+    <h2>Modifier le pipeline</h2><p>Utilisez Ajouter pour compléter le parcours. Cliquez sur une étape pour régler ses paramètres ou la retirer. Déplacez les étapes à poignée avec les flèches du panneau ou par glisser-déposer. Les analyses par contraste accompagnent l’expression différentielle.</p>
+    <p>Vérifier le plan contrôle les dépendances et les métadonnées. Dans Modèles, enregistrez un parcours avant de quitter l’expérience pour le réutiliser sur des données compatibles.</p>
     <h2>Raccourcis</h2><p><kbd>⌘ \\</kbd> Afficher ou masquer la navigation</p><p><kbd>⌘ F</kbd> Rechercher dans la liste affichée</p><p><kbd>⌘ N</kbd> Créer une expérience</p><p><kbd>Échap</kbd> Fermer le menu ou effacer une recherche</p>
     <h2>Stockage local</h2><p>Gardez les données importées à leur emplacement. Les résultats sont enregistrés dans le dossier suivant.</p><code class="break">${esc(home.location)}</code></div>`
 }
-async function library(historyView=false,project="",restore=false){
-  const version=epoch;
-  const data=await api("/api/home");
-  if(version!==epoch)return;
-  home=data;
-  if(!restore)searchText=stateFilter="";
-  filter=project;origin=historyView?"history":"home";
-  switchTo(origin,project||labels[origin]);
-  if(historyView){
-    page.innerHTML=`<div class="row spread tools"><h2>Exécutions <span class="count">${home.jobs.length}</span></h2><button data-nav="history">${sym("reload")}Actualiser</button></div><div class="panel">${jobTable(home.jobs)}</div>`
-  }else if(!home.studies.length){
-    page.innerHTML=`<p class="intro">Créez une expérience avec vos données ou choisissez un exemple.</p>${examples()}`
-  }else{
-    const j=home.jobs.find(j=>!filter||byId(j.study_id).spec.project===filter);
-    page.innerHTML=`${j?'<section id="recent" aria-label="Dernière analyse"></section>':""}
-      <div class="tools libraryTools"><h2>${filter?"Expériences":"Bibliothèque"} <span class="count" id="count"></span></h2>
-      <label class="searchBox">${sym("search")}<input type="search" id="query" placeholder="Rechercher…" aria-label="Rechercher une expérience" value="${esc(searchText)}"></label>
-      <label class="statusMenu">${sym("filter")}<select id="stateFilter" aria-label="Filtrer par état">
-      ${Object.entries({"":"Tous les états",ready:"Prête",active:"En activité",completed:"Terminée",failed:"Échec",cancelled:"Annulée"}).map(([v,l])=>`<option value="${v}" ${v===stateFilter?"selected":""}>${l}</option>`).join("")}</select></label></div>
-      <section id="studyList" aria-label="Expériences"></section>`;
-    $("#query").oninput=e=>{searchText=e.target.value;drawList()};
-    $("#stateFilter").onchange=e=>{stateFilter=e.target.value;drawList()};
-    drawList();preview(j)
-  }
-  if(home.jobs.some(j=>active(j.status)))timer=setTimeout(pollList,3500);
-  async function pollList(){
-    const version=epoch;
-    const next=await api("/api/home");
-    if(version!==epoch)return;
-    if(next.jobs.some((j,i)=>j.id!==home.jobs[i]?.id||j.status!==home.jobs[i]?.status)){
-      const focus=document.activeElement.id,top=window.scrollY;
-      await library(historyView,project,true);
-      if(view!==origin)return;
-      if(focus==="query"||focus==="stateFilter")$("#"+focus)?.focus({preventScroll:true});
-      window.scrollTo(0,top)
-    }else if(next.jobs.some(j=>active(j.status)))timer=setTimeout(pollList,3500)
-  }
-}
-
 const input=(id,label,v="",extra="")=>`<label class="${id==="provenance"?"wide":""}"><span>${esc(label)}</span><input id="${id}" value="${esc(v)}" ${extra}></label>`;
 const pick=(id,label,v="",folder=false)=>`<div class="wide"><label for="${id}">${esc(label)}</label><div class="pick"><input id="${id}" placeholder="Chemin local…" value="${esc(v)}"><button type="button" data-pick="${id}" data-folder="${folder?'yes':'no'}" aria-label="Parcourir · ${esc(label)}">Parcourir</button></div></div>`;
 const check=(id,label,on)=>`<label class="check"><input type="checkbox" id="${id}" ${on?"checked":""}>${esc(label)}</label>`;
@@ -332,7 +285,7 @@ function newStudy(s={},editing=false){
           if(epoch!==formEpoch)return;
           home=await api("/api/home");
           if(epoch===formEpoch){
-            filter="";origin="home";searchText=stateFilter="";study(id)
+            filter="";origin="home";resetLibrary();study(id)
           }
         }catch(e){toast(e.message);if($("#create"))$("#create").disabled=false}
       };
@@ -476,7 +429,8 @@ document.addEventListener("click",async ev=>{
   try{
     if(el.id==="back"){
       if(view==="form"&&$("#editInputs")){$("#editInputs").click();return}
-      if(view==="job")study(selected.id,"results");
+      if(view==="job"&&origin==="history")await library(true,"",true);
+      else if(view==="job")study(selected.id,"results");
       else if(view==="form"&&previousStudy)study(previousStudy);
       else if(origin==="resources")await showResources();
       else if(["help","examples"].includes(origin))showInfo(origin);
@@ -486,7 +440,10 @@ document.addEventListener("click",async ev=>{
     if(d.project)await library(false,d.project);
     if(d.nav==="resources"){await showResources();return}
     if(d.nav){if(["examples","help"].includes(d.nav))showInfo(d.nav);else await library(d.nav==="history")}
-    if(d.study){const current=epoch;home=await api("/api/home");if(current===epoch)study(d.study)}
+    if(d.study){
+      const current=epoch,data=await api("/api/home");
+      if(current===epoch){home=data;study(d.study)}
+    }
     if(d.demo)newStudy(await api("/api/demo?public="+(d.demo==="public")+"&extended="+(d.demo==="extended")));
     if(d.remove)el.closest(".contrast").remove();
     if(d.pick){

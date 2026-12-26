@@ -1,18 +1,35 @@
 # Oakley
 
-**Development branch · V3.2.** The [desktop workspace](docs/usage.md#desktop-workspace) brings data, experimental design, pipeline settings and results together in four tabs. See [versioned sample plans](docs/extended-analysis.md#versioned-sample-plans) for the new checks and archive behavior. The [published v2 source](https://github.com/Imadioda/Oakley/tree/v2) and its historical limitations are documented below.
+**Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a raw gene count matrix. Build a full analysis or stop at a selected stage. A local Nextflow runner executes the workflow in the background while you inspect results, review logs or prepare another experiment.
 
-**Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a gene count matrix. Choose a final step and Oakley runs the required Nextflow workflows locally, tracks progress and collects the results in your experiment history.
+**V3.4 development version** · Branch `feature/oakley-v3` · [Published v2 source](https://github.com/Imadioda/Oakley/tree/v2)
 
-The desktop interface and generated reports are in French. This repository distributes the source code. [Build the app](#build-and-run) or [upgrade from v1](#upgrading-from-v1).
+[Build and run](#build-and-run) · [Try the editor](#try-the-editor) · [Run a complete analysis](#try-a-complete-analysis) · [Limitations](#current-limitations) · [Changelog](CHANGELOG.md)
 
-[What's new](#whats-new-in-v2) · [Example analysis](#try-a-complete-analysis) · [Known limitations](#known-limitations-in-v2) · [Changelog](CHANGELOG.md)
+![Oakley visual editor showing a simulated factorial study with 24 samples, limma-voom settings and downstream analysis stages](docs/oakley-pipeline-v3.4.png)
 
-![Oakley desktop showing the latest pasilla contrast, a volcano plot and the experiment library](docs/oakley-desktop.png)
+*The interface and reports are in French. This example uses synthetic data. A fresh installation starts with an empty experiment library.*
 
-*The screenshot shows two example experiments after analysis. A fresh installation starts with an empty library.*
+## What's new in v3
 
-## What's new in v2
+| Version | Changes |
+| --- | --- |
+| 3.4 | [Visual pipeline editor](docs/usage.md#visual-pipeline-editor). Add or remove optional stages, reorder independent analyses, check compatibility and save reusable templates. |
+| 3.3 | [Experiment library](docs/usage.md#experiment-library). Group revisions, pin experiments, search previous names, filter runs and follow active jobs from the home screen. |
+| 3.2 | [Desktop workspace](docs/usage.md#desktop-workspace). Navigate between data, experimental design, pipeline settings and results in four tabs. |
+| 3.1 | [Versioned sample plans](docs/extended-analysis.md#versioned-sample-plans). Review sample assignments, detect changes to the metadata CSV and keep previous results attached to their original versions. |
+
+## Try the editor
+
+1. Open **Exemples → Plan factoriel**, select **Vérifier les données**, review the 24 synthetic samples and click **Créer l’expérience**.
+2. In **Pipeline**, select **Expression différentielle**. Use the up arrow in the settings panel or drag the step onto **Exploration**. Enrichment and exon tests move with the differential expression block.
+3. Select **Coexpression** and click **Retirer** to leave WGCNA out of this run. Use **Ajouter** to bring it back.
+4. Choose **Vérifier le plan**. Under **Modèles**, enter a name and click **Enregistrer**. A template stores the steps and settings locally. File paths, groups, contrasts and covariates come from the destination experiment.
+5. Click **Lancer l’analyse** when ready. Open **Résultats** to review the tables, figures, warnings and HTML report.
+
+The editor controls the order of supported statistical blocks inside the R task. Nextflow resolves upstream dependencies and can run independent preparation tasks in parallel. Each job records its effective settings separately from the original experiment.
+
+## Supported analyses
 
 | Area | What you can do |
 | --- | --- |
@@ -57,7 +74,7 @@ You choose the reference, library strandedness, preprocessing options, model, co
 ```mermaid
 flowchart LR
     UI["macOS app"] --> API["Local FastAPI service"]
-    API <--> DB[("SQLite history")]
+    API <--> DB[("SQLite history and templates")]
     API --> Worker["Background runner"]
     Worker --> NF["Nextflow DSL2"]
     NF --> Files["Local analysis files"]
@@ -77,7 +94,7 @@ The tested environment is an Intel Mac running macOS Monterey 12.7.6 with 8 GiB 
 3. Clone the repository and run the setup scripts from its root. Initial setup requires an internet connection.
 
 ```bash
-git clone https://github.com/Imadioda/Oakley.git
+git clone --branch feature/oakley-v3 https://github.com/Imadioda/Oakley.git
 cd Oakley
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
@@ -90,17 +107,22 @@ For the optional transcript quantification route, follow the [Salmon setup instr
 
 The scripts prepare the Python environment, verify the pinned Nextflow download, generate both synthetic examples, install MultiQC separately and set up the R analysis packages. Keep the application in the project folder.
 
-### Upgrading from v1
+### Upgrading an existing checkout
 
-Finish any active jobs and back up your local library before upgrading. In a clean checkout of `main`, pull the release and rerun setup to install the new R dependencies, generate the factorial example and rebuild the macOS app.
+Finish active jobs, close Oakley and back up `.oakley/library/` and your input files. Keep the existing project directory so that local file references remain valid. From a clean checkout, switch to the development branch and refresh the setup.
 
 ```bash
-git pull --ff-only origin main
+git fetch origin
+git switch feature/oakley-v3
+git pull --ff-only origin feature/oakley-v3
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
 LC_ALL=en_US.UTF-8 Rscript --vanilla scripts/setup_stats.R
 ./scripts/build_mac.sh
+open Oakley.app
 ```
+
+Earlier experiments without a saved sample plan open as read-only archives. Use **Créer une version** to verify the current inputs before rerunning. Existing reports stay attached to their original runs.
 
 ## Try a complete analysis
 
@@ -124,12 +146,12 @@ For a public dataset, run the following command and reopen **Exemples**. **Matri
 - PCA and clustering use `log2(normalized counts + 1)`. Never supply log-transformed, TPM or rounded normalized values as raw counts.
 - This local profile was tested with a small synthetic reference and public count data. Large genomes can exceed the STAR indexing budget. Remote clusters, cloud execution and multi-user hosting are outside this desktop profile.
 
-## Known limitations in v2
+## Current limitations
 
-- **Recheck sample assignments before launching.** Oakley rereads the sample CSV at run time. A file edited after validation can change the groups used for the analysis without a new confirmation. Keep a versioned copy of each input sheet.
-- **Confirm the organism before any STRING query.** The form defaults to human (taxon `9606`), including when opened from a different species. Check the taxon and identifiers before consenting.
-- **Use the full results table for gene lists.** Volcano plots display at most 5,000 points. Sampling can omit significant genes even with the significance filter enabled. Check `analysis/DEG-1.tsv` for the first contrast and the corresponding numbered table for each additional contrast.
-- **Review quality warnings.** A completed job can still have FastQC alerts. Expand the warnings in **Synthèse** and review the MultiQC report. Some invalid inputs are detected only after submission.
+- **Built-in stages only.** The editor supports Oakley modules. It cannot import arbitrary Nextflow scripts. Required steps stay in dependency order. Save a template before leaving an experiment to keep unsubmitted changes.
+- **Validation has limits.** Oakley checks the metadata CSV against the saved plan. This check does not cover the contents of every FASTQ or count matrix. Some issues, including model rank and resource limits, can surface during execution.
+- **Review the outputs.** Inspect FastQC warnings and the MultiQC report even when a run completes. Large volcano plots may sample points outside the significance threshold. Use the numbered `analysis/DEG-*.tsv` tables for full gene lists.
+- **External services.** Resource downloads and STRING queries require a network connection. Check the organism and gene identifiers before consenting to a STRING query.
 
 ## Data and reproducibility
 

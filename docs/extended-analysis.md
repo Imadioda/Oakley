@@ -4,7 +4,7 @@ The application runs locally. Network access is used when you request public dat
 
 ### Versioned sample plans
 
-The local V3.1 development branch stores the checked sample assignments, resolved CSV path and SHA-256 digest with each new experiment revision. It also checks the alignment manifest for BAM imports. Saving a revision requires the signature returned by the input check. Launching checks the CSV again before queueing and the worker checks the parsed plan before computation. Even a formatting-only CSV change requires revalidation. Inspect the changes in **Plan expérimental** before saving.
+Since v3.1, Oakley stores the checked sample assignments, resolved CSV path and SHA-256 digest with each new experiment revision. It also checks the alignment manifest for BAM imports. Saving a revision requires the signature returned by the input check. Launching checks the CSV again before queueing and the worker checks the parsed plan before computation. Even a formatting-only CSV change requires revalidation. Inspect the changes in **Plan expérimental** before saving.
 
 Older experiments are read-only archives. Open an archive and choose **Créer une version** to validate the current files before a new analysis. Oakley cannot reconstruct an unsaved historical CSV. Existing jobs and original reports stay intact. For historical volcano plots, the app uses the original DEG table and threshold when available. External inputs such as FASTQ and count matrices remain on disk. The plan digest does not cover their contents.
 

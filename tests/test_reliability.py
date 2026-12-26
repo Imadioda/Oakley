@@ -115,6 +115,29 @@ class PlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "métadonnées"):
             jobs.launch(original, Options())
 
+    def test_pin_follows_family_without_changing_plans(self):
+        first = jobs.create(self.study)
+        other = jobs.create(self.study)
+        before = server.saved_samples(first)
+        self.assertEqual(server.pin_study(first, True), {"family": first, "pinned": True})
+        jobs.set_pinned(first, True)
+        second = jobs.create(self.study, parent_id=first)
+        jobs.init()
+        flags = {s["id"]: s["pinned"] for s in jobs.listing()["studies"]}
+        self.assertEqual(flags, {first: True, other: False, second: True})
+        self.assertEqual(server.saved_samples(first), before)
+        self.assertEqual(jobs.set_pinned(second, False), first)
+        self.assertFalse(any(s["pinned"] for s in jobs.listing()["studies"]))
+
+    def test_archive_pin_survives_first_revision(self):
+        with jobs.db() as c:
+            c.execute("INSERT INTO studies VALUES ('old', 1, ?)", (self.study.model_dump_json(),))
+        jobs.set_pinned("old", True)
+        jobs.create(self.study, parent_id="old")
+        self.assertTrue(all(s["pinned"] for s in jobs.listing()["studies"]))
+        with self.assertRaisesRegex(ValueError, "introuvable"):
+            jobs.set_pinned("unknown", True)
+
     def test_displayed_samples_are_frozen_at_validation(self):
         key = jobs.create(self.study)
         self.swap()

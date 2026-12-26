@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Request, HTTPException, Query
+from fastapi import Body, FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import jobs, plans, report, resources
@@ -25,7 +25,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -59,6 +59,16 @@ def javascript():
 @app.get("/advanced.js")
 def advanced():
     return FileResponse(WEB/"advanced.js",media_type="application/javascript")
+
+
+@app.get("/editor.js")
+def editor_script():
+    return FileResponse(WEB/"editor.js", media_type="application/javascript")
+
+
+@app.get("/library.js")
+def library_script():
+    return FileResponse(WEB/"library.js", media_type="application/javascript")
 
 
 @app.get("/workspace.js")
@@ -127,6 +137,11 @@ def save(spec:Study, plan_signature:str, parent_id:str | None=None):
     return {"id":jobs.create(spec, plan_signature, parent_id)}
 
 
+@app.post("/api/studies/{key}/pin")
+def pin_study(key: str, pinned: bool = Body(embed=True, strict=True)):
+    return {"family": jobs.set_pinned(key, pinned), "pinned": pinned}
+
+
 @app.get("/api/studies/{key}/samples")
 def saved_samples(key: str):
     """Only show a stored plan or a named historical run, never today's CSV."""
@@ -147,6 +162,25 @@ def saved_samples(key: str):
             if isinstance(samples, list):
                 return {"samples": samples, "run": last["id"]}
     return {"samples": [], "run": None}
+
+
+@app.get("/api/templates")
+def templates():
+    return jobs.pipeline_templates()
+
+
+@app.post("/api/studies/{key}/check")
+def check_pipeline(key: str, options: Options):
+    if not options.pipeline:
+        raise ValueError("Étapes du pipeline manquantes.")
+    _, _, warnings = jobs.check_run(key, options)
+    return {"warnings": warnings}
+
+
+@app.post("/api/studies/{key}/templates")
+def save_template(key: str, name: str, options: Options):
+    jobs.check_run(key, options)
+    return {"id": jobs.save_template(name, options)}
 
 
 @app.post("/api/studies/{key}/launch",status_code=202)
