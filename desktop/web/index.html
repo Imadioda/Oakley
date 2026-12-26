@@ -11,6 +11,7 @@
   <div class="topbar">
     <button id="menu" aria-label="Afficher ou masquer la navigation" aria-expanded="true" aria-controls="rail"></button>
     <nav id="crumbs" aria-label="Fil d’Ariane"></nav>
+    <button id="liveActivity" hidden></button>
     <span class="engine"><i></i>Moteur local <small id="free"></small></span>
   </div>
   <div id="shade" hidden></div>
@@ -35,10 +36,17 @@
     <div id="workspaceTabs" hidden></div>
     <div id="page" aria-busy="true"><p>Ouverture de la bibliothèque…</p></div>
   </main>
+  <dialog id="cancelDialog" aria-labelledby="cancelTitle">
+    <h2 id="cancelTitle">Arrêter cette analyse ?</h2>
+    <p>Les résultats précédents seront conservés. Une analyse interrompue devra être relancée.</p>
+    <div class="row"><button id="keepRun" autofocus>Continuer le calcul</button><button class="danger" id="stopRun">Arrêter l’analyse</button></div>
+  </dialog>
   <dialog id="draftDialog" aria-labelledby="draftTitle"></dialog>
+  <aside id="jobNotice" aria-live="polite" hidden></aside>
   <div id="toast" role="alert" hidden></div>
   <script src="/ui.js"></script>
   <script src="/drafts.js"></script>
+  <script src="/progress.js"></script>
   <script src="/advanced.js"></script>
   <script src="/library.js"></script>
   <script src="/workspace.js"></script>

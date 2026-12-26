@@ -1,4 +1,14 @@
 options(warn=1, stringsAsFactors=FALSE)
+# Local telemetry is optional and must never affect analysis or its random seed.
+progress_file <- Sys.getenv("OAKLEY_PROGRESS")
+signal_stage <- function(stage, state, index=0L) {
+    if (nzchar(progress_file)) {
+        tryCatch(suppressWarnings(cat(stage, state, index, as.numeric(Sys.time()), "\n",
+                                      sep="\t", file=progress_file, append=TRUE)),
+                 error=function(e) NULL)
+    }
+}
+signal_stage("prepare", "start")
 library(jsonlite)
 d <- fromJSON("design.json")
 meta <- d$samples
@@ -41,7 +51,9 @@ if(d$mode!="counts"){
         if(d$mode=="de")c("de", if(file.size("sets.gmt")>0)"sets", if(a$splicing)"splice"))
     children <- stages[stages %in% c("sets","splice")]
     out$steps <- as.list(stages)
+    signal_stage("prepare", "done")
     for(stage in stages[!stages %in% children]){
+        signal_stage(stage, "start")
         message("Oakley · ",stage)
         if(stage=="network"){
             net <- network(logm,variance,a$power)
@@ -69,7 +81,11 @@ if(d$mode!="counts"){
             }else{
                 test <- fit_counts(m,design$mm,method)
             }
-            if(a$splicing)splice <- splice_fit(design$mm,meta$sample_id)
+            if(a$splicing){
+                signal_stage("splice_fit", "start")
+                splice <- splice_fit(design$mm,meta$sample_id)
+                signal_stage("splice_fit", "done")
+            }
             ann <- read.delim("annotation.tsv",colClasses="character",quote="",na.strings=NULL)
             if(nzchar(a$interaction))out$design <- paste(out$design," / ",a$interaction,"=",a$level)
             set_ids <- function(ids){
@@ -80,6 +96,7 @@ if(d$mode!="counts"){
             }
             sets <- strsplit(readLines("sets.gmt",warn=FALSE),"\t",fixed=TRUE)
             for(i in seq_len(nrow(d$contrasts))){
+                signal_stage("contrast", "start", i)
                 comparison <- d$contrasts[i,]
                 v <- design$contrast(comparison$case,comparison$control)
                 if(method=="DESeq2"){
@@ -93,7 +110,9 @@ if(d$mode!="counts"){
                 item <- list(label=paste(comparison$case,"vs",comparison$control),tested=sum(ok),
                              up=sum(sig & res$log2FoldChange>0), down=sum(sig & res$log2FoldChange<0),
                              top=head(res[ok,c("gene_id","log2FoldChange","padj")],50))
+                signal_stage("contrast", "done", i)
                 for(child in children){
+                    signal_stage(child, "start", i)
                     message("Oakley · ",child," · ",i)
                     if(child=="sets"){
                         keys <- if(a$symbols)set_ids(res$gene_id) else res$gene_id
@@ -124,11 +143,13 @@ if(d$mode!="counts"){
                         item$enrichment <- head(ora,10)
                     }
                     if(child=="splice")item$splicing <- splice(v,i)
+                    signal_stage(child, "done", i)
                 }
                 out$contrasts[[i]] <- item
             }
         }
+        signal_stage(stage, "done")
     }
-}
+} else signal_stage("prepare", "done")
 writeLines(capture.output(sessionInfo()),"analysis/session.txt")
 write_json(out,"analysis/summary.json",auto_unbox=TRUE,na="null",digits=12)

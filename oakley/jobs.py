@@ -56,6 +56,8 @@ def init():
             id TEXT PRIMARY KEY, study_id TEXT REFERENCES studies(id),
             created REAL, updated REAL, status TEXT, options TEXT, error TEXT, pid INTEGER);
         """)
+        if "started" not in {r["name"] for r in c.execute("PRAGMA table_info(jobs)")}:
+            c.execute("ALTER TABLE jobs ADD COLUMN started REAL")
         for r in c.execute("SELECT id,pid,created FROM jobs WHERE status IN (?,?,?)", ACTIVE):
             if time.time()-r["created"] < 15:
                 continue
@@ -134,9 +136,12 @@ def status(key):
 
 def mark(key,state,error=None):
     with db() as c:
-        c.execute("""UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled'
-                  ELSE ? END, error=?,updated=?,pid=? WHERE id=?""",
-                  (state,error,time.time(),os.getpid(),key))
+        now = time.time()
+        c.execute("""UPDATE jobs SET started=CASE WHEN status='queued' AND ?='running'
+                     THEN ? ELSE started END,
+                     status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE ? END,
+                     error=?,updated=?,pid=? WHERE id=?""",
+                  (state,now,state,error,now,os.getpid(),key))
 
 
 def cancel(key):
@@ -202,7 +207,7 @@ def launch(study_id,options):
         folder.mkdir(mode=0o700)
         request={"study":spec,"options":options.model_dump(),"revision":revision}
         (folder/"job.json").write_text(json.dumps(request,indent=2))
-        c.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO jobs(id,study_id,created,updated,status,options,error,pid) VALUES(?,?,?,?,?,?,?,?)",
                   (key,study_id,time.time(),time.time(),"queued",options.model_dump_json(),None,None))
     env={k:v for k,v in os.environ.items() if k!="OAKLEY_TOKEN"}
     try:
@@ -262,6 +267,7 @@ def work(key):
         generate(folder)
         if json.loads((folder/"job.json").read_text())["study"].get("analysis",{}).get("pdf",True):
             try:
+                print("Génération du rapport PDF",flush=True)
                 print_pdf(folder)
             except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
                 print("PDF indisponible, rapport HTML conservé.",exc,flush=True)

@@ -64,6 +64,8 @@ def execute(module, output, manifest, entries, labels, params, env, versions, co
                "-params-file", "params.json", "-with-trace", "trace.tsv"]
     try:
         with (output / "workflow.log").open("w") as log:
+            if module == "bulk":
+                env = {**env, "OAKLEY_PROGRESS": str(output.resolve() / "statistics.tsv")}
             result = subprocess.run(command, cwd=output, env=env, stdout=log,
                                     stderr=subprocess.STDOUT)
         if result.returncode:

@@ -325,6 +325,7 @@ function mountPipeline(item,options){
     try{
       const data=payload();
       const result=await api(url+action,data);
+      if(action==="launch")monitor.track(result.id);
       if(action==="launch"&&submittedDraft&&submittedDraft===drafts.get(draftKey)){
         drafts.put(draftKey,null);drafts.background()
       }

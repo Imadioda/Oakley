@@ -181,6 +181,7 @@ function showInfo(k){
     <h2>Parcourir une expérience</h2><p>Consultez les données et le plan enregistrés, puis sélectionnez une étape dans Pipeline pour afficher ses entrées et sorties. Résultats réunit les exécutions de cette version. Une archive V2 reste consultable. Utilisez Créer une version pour la relancer.</p>
     <h2>Modifier le pipeline</h2><p>Utilisez Ajouter pour compléter le parcours. Cliquez sur une étape pour régler ses paramètres ou la retirer. Déplacez les étapes à poignée avec les flèches du panneau ou par glisser-déposer. Les analyses par contraste accompagnent l’expression différentielle.</p>
     <p>Vérifier le plan contrôle les dépendances et les métadonnées. Dans Modèles, enregistrez un parcours pour le réutiliser sur des données compatibles.</p>
+    <h2>Suivre une analyse</h2><p>Le bouton d’activité en haut de la fenêtre permet de retrouver une analyse. Progression indique les tâches soumises et les échantillons terminés. Les mesures CPU et mémoire concernent tout le Mac. Journal permet de télécharger les journaux disponibles.</p>
     <h2>Reprendre le travail</h2><p>Ouvrez Brouillons pour retrouver les formulaires et pipelines enregistrés sur ce Mac. Une expérience validée conserve son plan d’origine. Le pipeline reprend les réglages en attente de lancement.</p>
     <h2>Raccourcis</h2><p><kbd>⌘ \\</kbd> Afficher ou masquer la navigation</p><p><kbd>⌘ F</kbd> Rechercher dans la liste affichée</p><p><kbd>⌘ N</kbd> Créer une expérience</p><p><kbd>Échap</kbd> Fermer le menu ou effacer une recherche</p>
     <h2>Stockage local</h2><p>Gardez les données importées à leur emplacement. Les résultats sont enregistrés dans le dossier suivant.</p><code class="break">${esc(home.location)}</code></div>`
@@ -360,7 +361,7 @@ function rememberResults(){
   Object.assign(resultState,{contrast,fileSearch,tab});
   drafts.put("result:"+job.id,resultState)
 }
-async function openJob(id,plots=false){
+async function openJob(id,plots=false,direct=false){
   clearTimeout(timer);
   const current=epoch, data=await api("/api/home");
   if(current!==epoch)return;
@@ -372,26 +373,62 @@ async function openJob(id,plots=false){
   renderWorkspaceTabs("results");
   page.setAttribute("role","tabpanel");
   page.setAttribute("aria-labelledby","section-results");
-  tab=active(job.status)?"progress":job.status==="completed"?plots?"plots":"summary":"logs";
-  if(!plots&&job.status==="completed"&&resultState.tab)tab=resultState.tab;
+  tab=active(job.status)?"progress":job.status==="completed"?plots?"plots":"summary":"progress";
+  if(!direct&&!plots&&job.status==="completed"&&resultState.tab)tab=resultState.tab;
+  if(active(job.status))monitor.track(id,job.status);
+  page.innerHTML="<p>Ouverture du suivi…</p>";
   await refresh()
 }
+let refreshId=0;
 async function refresh(){
+  const stamp=++refreshId;clearTimeout(timer);
+  const current=epoch;
+  try{
+    await updateJob(stamp)
+  }catch(e){
+    if(epoch!==current||stamp!==refreshId)return;
+    toast("Suivi indisponible. Nouvelle tentative automatique. "+e.message);
+    timer=setTimeout(refresh,5000)
+  }
+}
+async function updateJob(stamp){
   let epochNow=epoch,id=job.id;
-  const r=await api("/api/jobs/"+id);if(view!=="job"||epochNow!==epoch)return;
-  detail=r;if(!active(r.state)&&tab==="progress")tab=r.state==="completed"?"summary":"logs";
+  const r=await api("/api/jobs/"+id);if(view!=="job"||epochNow!==epoch||stamp!==refreshId)return;
+  detail=r;
+  if(!active(r.state)&&$("#cancelDialog").open)$("#cancelDialog").close();
   if(job.status!==r.state){
     const data=await api("/api/home");
-    if(epochNow!==epoch)return;
+    if(epochNow!==epoch||stamp!==refreshId)return;
     home=data;job=home.jobs.find(j=>j.id===id)
   }
-  if(epochNow!==epoch)return;
-  renderJob();
-  if(active(r.state))timer=setTimeout(()=>refresh().catch(e=>toast(e.message)),2700)
+  if(epochNow!==epoch||stamp!==refreshId)return;
+  if(active(r.state)&&$("#body")&&$(".tabs [data-tab=progress]")&&$("#cancel")&&
+      $("#cancel").disabled===(r.state==="cancelling")&&$(".context .badge")?.classList.contains(r.state)){
+    // Leave the tab bar and cancellation control mounted during a poll.
+    const pre=$("#body pre"),top=pre?.scrollTop,follow=pre&&pre.scrollHeight-pre.clientHeight-top<12;
+    const warning=$("#body .runWarnings")?.open,focus=document.activeElement;
+    const focusTarget=focus?.dataset?.tab;
+    if(tab==="progress"){
+      $("#body").innerHTML=progressPanel(r);
+      if(warning===false&&$("#body .runWarnings"))$("#body .runWarnings").open=false;
+      if(focus?.id==="jumpStage")$("#jumpStage")?.focus({preventScroll:true});
+      if(focusTarget&&!focus.isConnected)$(`#body [data-tab="${focusTarget}"]`)?.focus({preventScroll:true})
+    }else if(tab==="logs"&&pre){
+      if(pre.textContent!==r.log)pre.textContent=r.log||"Aucun message.";
+      pre.scrollTop=follow?pre.scrollHeight:top;
+      const links=$("#body .logFiles");
+      if(links.childElementCount!==r.logs.length)links.innerHTML=r.logs.map(n=>dl(n,n)).join("");
+      const tasks=$("#body .traceRows");
+      if(tasks&&tasks.dataset.size!==String(r.steps.length)){
+        tasks.innerHTML=traceTable(r);tasks.dataset.size=String(r.steps.length)
+      }
+    }
+  }else renderJob();
+  if(active(r.state))timer=setTimeout(refresh,2700)
 }
 function renderJob(){
   let d=detail,s=selected.spec,stats=d.stats,done=d.state==="completed",busy=active(d.state);
-  let tabs={}; if(busy)tabs.progress="Progression";if(done)tabs.summary="Synthèse";
+  let tabs={}; if(done)tabs.summary="Synthèse";tabs.progress="Progression";
   if(d.files.some(f=>f.name.endsWith(".svg")))tabs.plots="Figures";
   if(stats?.contrasts.length)tabs.genes="Gènes";
   if(d.files.length)tabs.files="Fichiers";tabs.logs="Journal";
@@ -403,7 +440,7 @@ function renderJob(){
     ${done?`<div class="row">${dl("results/report.html","Rapport HTML")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
     ${job.error?note(job.error,"error"):""}
     ${done&&!selected.revision&&stats?.contrasts.length&&["summary","plots"].includes(tab)?`<small>Les figures affichées sont actualisées à partir des tableaux. Les rapports archivés conservent leurs figures d’origine.</small>`:""}
-    ${d.run?.warnings?.length?`<details class="note warn runWarnings"><summary>${num(d.run.warnings.length)} avertissement${d.run.warnings.length>1?"s":""} à examiner avant interprétation</summary>
+    ${tab!=="progress"&&d.run?.warnings?.length?`<details class="note warn runWarnings"><summary>${num(d.run.warnings.length)} avertissement${d.run.warnings.length>1?"s":""} à examiner avant interprétation</summary>
       <ul>${d.run.warnings.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
       ${d.files.some(f=>f.name==="results/multiqc_report.html")?dl("results/multiqc_report.html","Rapport MultiQC"):""}
     </details>`:""}
@@ -413,18 +450,27 @@ function renderJob(){
   if($("#contrast"))$("#contrast").onchange=()=>{restoreContrast(+value("contrast"));rememberResults();renderJob()};
   if($("#cancel")){
     $("#cancel").disabled=d.state==="cancelling";
-    $("#cancel").onclick=async()=>{clearTimeout(timer);$("#cancel").disabled=true;try{await api("/api/jobs/"+job.id+"/cancel",{})}finally{if(view==="job")await refresh()}}
+    $("#cancel").onclick=()=>{
+      const current=epoch,id=job.id,dialog=$("#cancelDialog");
+      $("#keepRun").onclick=()=>dialog.close();
+      $("#stopRun").onclick=async()=>{
+        dialog.close();
+        if(current!==epoch||!active(detail.state))return;
+        clearTimeout(timer);refreshId++;$("#cancel").disabled=true;
+        try{await api("/api/jobs/"+id+"/cancel",{})}
+        finally{if(view==="job"&&current===epoch)await refresh()}
+      };
+      dialog.showModal()
+    }
   }
   let body=$("#body"),c=stats?.contrasts[contrast-1];
-  if(tab==="progress"){
-    body.innerHTML=`<section class="panel"><div class="row spread"><h2>${d.state==="queued"?"En attente du moteur local":d.state==="cancelling"?"Arrêt demandé":"Analyse en cours"}</h2><span class="tag">${d.steps.length} tâche(s) enregistrée(s)</span></div>
-      <p>Vous pouvez fermer Oakley et retrouver cette analyse dans l’historique.</p></section>
-      <pre>${esc(d.log||"Initialisation…")}</pre><div class="panel">${table(["Tâche","État","Durée"],[...d.steps].reverse().map(t=>tr([t.name,t.status,t.duration].map(esc))).join(""))}</div>`;
-    let pre=$("pre");pre.scrollTop=pre.scrollHeight
-  }
-  if(tab==="logs")body.innerHTML=`<pre>${esc(d.log||"Aucun message.")}</pre><small class="break">${esc(d.path)}</small>`;
+  if(tab==="progress")body.innerHTML=progressPanel(d);
+  if(tab==="logs")body.innerHTML=logPanel(d);
   if(busy){if(tab==="logs"&&logTop!=null)$("#body pre").scrollTop=logTop;window.scrollTo(0,keepScroll)}
   if(tab==="summary"){
+    if(!d.run?.metrics||!d.run?.samples||!d.run?.versions){
+      body.innerHTML=note("Synthèse indisponible. Vérifiez le dossier de résultats et le journal.","warn");return
+    }
     const run=d.run, metric=run.metrics,al=metric.align||(run.workflow==="align"?metric:null);
     body.innerHTML=`<div class="stats">${stat("Échantillons",num(Object.keys(run.samples).length))}${stats?stat("Gènes",num(stats.genes)):stat("Fichiers",d.files.length)}
       ${c?stat("Avec p ajustée",num(c.tested))+stat("Hausse ↑",num(c.up))+stat("Baisse ↓",num(c.down)):stat("Tâches",d.steps.length)}</div>
@@ -521,7 +567,8 @@ document.addEventListener("click",async ev=>{
       let p=await bridge.postMessage({action:"pick",folder:d.folder});
       if(p&&epoch===pickerEpoch){$("#"+d.pick).value=p;$("#"+d.pick).dispatchEvent(new Event("input",{bubbles:true}))}
     }
-    if(d.job)await openJob(d.job,d.plot!==undefined);
+    if(el.id==="jumpStage")$(`.runStage[data-stage="${d.stage}"]`)?.scrollIntoView({block:"center"});
+    if(d.job)await openJob(d.job,d.plot!==undefined,!!el.closest("#jobNotice"));
     if(d.tab){tab=d.tab;rememberResults();renderJob();window.scrollTo(0,0);$(`.tabs [data-tab="${tab}"]`)?.focus({preventScroll:true})}
     if(d.save)await save(d.save)
   }catch(e){toast(e.message||e)}
@@ -545,6 +592,7 @@ async function openLibrary(){
   try{
     await drafts.load();
     await library();
+    monitor.start();
     $("#new").disabled=false;
     $("#help").disabled=false
   }catch(e){

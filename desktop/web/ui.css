@@ -542,12 +542,12 @@ body[data-section=pipeline] #toast{bottom:auto;top:calc(var(--bar) + 10px);point
 #resumeDraft{color:var(--accent);border-color:#d6dafa}
 #formState{margin-left:auto;color:var(--green);font-weight:500}
 #formState.unsaved,#editorState.unsaved{color:#a53320}
-#draftDialog{
+#draftDialog,#cancelDialog{
  width:min(570px,90vw);border:1px solid var(--line);border-radius:16px;padding:22px;
  color:var(--ink);box-shadow:0 12px 64px #19243e32;max-height:80vh;overflow:auto
 }
-#draftDialog::backdrop{background:#17244045}
-#draftDialog p{font-size:13px;margin:6px 0 16px}
+#draftDialog::backdrop,#cancelDialog::backdrop{background:#17244045}
+#draftDialog p,#cancelDialog p{font-size:13px;margin:6px 0 16px}
 .draftItem{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
 .draftItem>div:first-child{min-width:0;overflow-wrap:anywhere}
 .draftItem small{display:block;margin-top:3px}
@@ -560,4 +560,78 @@ body[data-section=pipeline] #toast{bottom:auto;top:calc(var(--bar) + 10px);point
  .steps,.draftItem{flex-wrap:wrap}
  #resumeDraft{padding:7px 9px;max-width:145px;font-size:12px}
  #formState{margin-left:0}
+}
+
+/* Run timeline, alongside the experiment and result tabs. */
+#liveActivity{margin-left:auto;flex:none;color:var(--accent);border:0;background:var(--tint);padding:6px 12px;gap:7px}
+#liveActivity:not([hidden])+.engine{margin-left:0}
+#jobNotice{position:fixed;right:20px;bottom:22px;z-index:8;display:flex;align-items:center;gap:16px;
+  background:var(--ink);color:white;max-width:min(515px,94vw);padding:14px 14px 14px 21px;border-radius:12px;
+  box-shadow:0 12px 40px #101a3930}
+#jobNotice div{min-width:0}
+#jobNotice small{display:block;color:#cad3ed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#jobNotice button{flex:none;color:var(--ink);padding:7px 10px}
+#jobNotice .flat{padding:5px;color:white}
+#jobNotice .flat:hover{background:#ffffff20}
+.progressLayout{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,28%,335px);gap:clamp(20px,3vw,48px);align-items:start}
+.progressLayout aside,.runTimeline,.runStage>div{min-width:0}
+#cancelDialog{width:min(450px,94vw)}
+#cancelDialog .row{justify-content:flex-end}
+#jumpStage{font-size:18px;font-weight:625;letter-spacing:-.02em;padding:0;justify-content:flex-start;text-align:left}
+#jumpStage svg{transform:rotate(90deg)}
+.runHeading{padding-bottom:13px;border-bottom:1px solid var(--line)}
+.runHeading span,.hostMeter strong,.diskSpace strong,.runStage small{font-variant-numeric:tabular-nums}
+.runHeading span{color:var(--muted);font-size:14px;font-weight:550}
+.runTimeline ol{list-style:none;padding:0;margin:6px 0}
+.runStage{--stage:#76839e;position:relative;display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:15px;
+  align-items:center;padding:13px 0;min-height:53px;color:var(--ink)}
+.runStage+.runStage>div::before{content:"";position:absolute;top:0;left:40px;right:0;border-top:1px solid #edf0f7}
+.runNode{height:22px;width:22px;display:grid;place-items:center;background:white;border:1.5px solid #bcc6d9;
+  border-radius:50%;font-weight:680;z-index:1;line-height:1;font-size:13px}
+.runStage:not(:last-child)::after{content:"";position:absolute;left:10px;width:2px;top:50%;height:100%;background:var(--line)}
+.runStage.is-completed::after{background:#9cd8c6}
+.runStage strong{font-weight:570;overflow-wrap:anywhere}
+.runStage small{display:block;overflow-wrap:anywhere;margin-top:3px}
+.stageState{font-size:12px;font-weight:550;color:var(--stage)}
+.runStage.is-completed{--stage:var(--green)}
+.runStage.is-failed{--stage:#af371f}
+.is-completed .runNode,.is-failed .runNode{background:var(--stage);color:white;border-color:var(--stage)}
+.is-running,.is-submitted,.is-partial{--stage:var(--accent);color:var(--accent)}
+.is-running .runNode,.is-submitted .runNode,.is-partial .runNode{border-color:var(--accent);box-shadow:0 0 0 4px var(--tint)}
+.is-running .runNode::before,.is-submitted .runNode::before{content:"";width:10px;height:10px;background:var(--accent);border-radius:50%}
+.is-submitted .runNode::before{background:var(--tint);border:2px solid var(--accent)}
+.is-waiting,.is-unknown,.is-skipped,.is-stopped{color:var(--muted);--stage:var(--muted)}
+.progressLayout progress{appearance:none;-webkit-appearance:none;display:block;width:100%;height:5px;
+  border:0;background:#e4e9f4;border-radius:5px;overflow:hidden;margin-top:8px;accent-color:var(--accent)}
+.progressLayout progress::-webkit-progress-bar{background:#e4e9f4}
+.progressLayout progress::-webkit-progress-value{background:var(--accent);border-radius:5px}
+.runStage progress{width:min(245px,100%);height:4px}
+.is-completed progress,.is-waiting progress,.is-skipped progress{display:none}
+.machinePanel{padding:20px;border:1px solid var(--line);border-radius:13px;background:var(--paper)}
+.machinePanel h3{margin-bottom:2px}
+.hostMeter,.diskSpace{font-size:13px;margin-top:19px}
+.hostMeter+small{display:block;margin-top:6px}
+.diskSpace{border-top:1px solid var(--line);padding-top:13px}
+.machinePanel .warn{margin:12px 0 0;padding:10px}
+.followInfo{margin:18px 0;padding:4px 6px}
+.followInfo p{font-size:13px;line-height:1.45}
+.followInfo button{margin:10px 0 0}
+.followInfo .flat{padding-left:0}
+.progressLayout .runWarnings{max-height:230px;overflow:auto;overflow-wrap:anywhere}
+.logFiles{margin:12px 0}
+.logFiles button{font-size:12px}
+@media(max-width:1000px){
+  #liveActivity:not([hidden])+.engine small{display:none}
+  .progressLayout{gap:20px}
+  .runStage{gap:11px}
+}
+@media(max-width:730px){
+  .progressLayout{grid-template-columns:minmax(0,1fr)}
+  #liveActivity:not([hidden])+.engine{display:none}
+  #jobNotice{gap:6px;right:3vw;padding:12px}
+  .runStage{font-size:13px}
+}
+@media(max-width:500px){
+  #liveActivity span{display:none}
+  .stageState{font-size:11px}
 }

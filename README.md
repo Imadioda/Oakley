@@ -2,7 +2,7 @@
 
 **Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a raw gene count matrix. Build a full analysis or stop at a selected stage. A local Nextflow runner executes the workflow in the background while you inspect results, review logs or prepare another experiment.
 
-**Oakley v3.5** · [Local drafts](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
+**Oakley v3.6** · [Run progress](docs/usage.md#run-progress) · [Local drafts in v3.5](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
 
 [Build and run](#build-and-run) · [Try the editor](#try-the-editor) · [Run a complete analysis](#try-a-complete-analysis) · [Limitations](#current-limitations) · [Changelog](CHANGELOG.md)
 
@@ -14,6 +14,7 @@
 
 | Version | Changes |
 | --- | --- |
+| [3.6](https://github.com/Imadioda/Oakley/tree/v3.6) | [Run progress](docs/usage.md#run-progress). Follow confirmed stages and sample counts, inspect host resources, and open the results or logs from in-app notifications. |
 | [3.5](https://github.com/Imadioda/Oakley/tree/v3.5) | [Local drafts](docs/usage.md#local-drafts). Resume unfinished forms and pipelines, and keep library filters, gene searches and plot settings across restarts. |
 | 3.4 | [Visual pipeline editor](docs/usage.md#visual-pipeline-editor). Add or remove optional stages, reorder independent analyses, check compatibility and save reusable templates. |
 | 3.3 | [Experiment library](docs/usage.md#experiment-library). Group revisions, pin experiments, search previous names, filter runs and follow active jobs from the home screen. |
@@ -84,7 +85,7 @@ flowchart LR
     Files --> API
 ```
 
-The interface submits a job and immediately receives its ID. A separate worker runs the analysis. The local queue processes one job at a time, so you can inspect previous results while another analysis runs. Closing the window leaves a submitted job running. Reopen **Historique** to check progress, read logs or request cancellation.
+The interface submits a job and immediately receives its ID. A separate worker runs the analysis. The local queue processes one job at a time, so you can inspect previous results while another analysis runs. Closing the window leaves a submitted job running. Reopen **Historique** to check progress, read logs or request cancellation. **Progression** distinguishes submitted work from confirmed starts and completions. CPU and memory readings cover the whole Mac.
 
 ## Build and run
 

@@ -1,5 +1,13 @@
 # Oakley changelog
 
+## [v3.6](https://github.com/Imadioda/Oakley/tree/v3.6) · Run progress
+
+- Follow local jobs from the top bar and receive an in-app notification on completion, failure or cancellation.
+- See task and sample progress from Nextflow, including independent tasks and individual statistical modules when recorded. Keep the timeline available after completion.
+- Check elapsed execution time separately from queue time, host-wide CPU and memory use, and free space on the run volume.
+- Download available logs, locate failed steps and samples when recorded, and review suggestions for common errors. Confirm before stopping an analysis.
+- Refresh Python dependencies to install `psutil` before starting the updated backend. Existing library databases receive a nullable start time on first launch.
+
 ## [v3.5](https://github.com/Imadioda/Oakley/tree/v3.5) · Local drafts
 
 - Resume unfinished experiment forms from **Brouillons**. Oakley rechecks inputs before showing a saved experimental plan.

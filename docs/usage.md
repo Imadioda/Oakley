@@ -24,6 +24,18 @@ Use the sidebar button or Command + backslash to hide the project list. In a nar
 
 Oakley restores your last pipeline edits when you reopen that experiment version. Only **Lancer l’analyse** submits a job. Use **Créer une version** to revise an experimental design or revalidate a V2 archive. Earlier results stay attached to their original version.
 
+## Run progress
+
+Open the activity button at the top of the window, **Historique**, or the run under **Résultats**. Select **Progression** to view the timeline. The heading links to an active stage. The list follows the configured route, and independent steps may overlap.
+
+- **En attente** means the stage has no start signal. **Soumise** means Nextflow submitted a task and Oakley is waiting for further evidence. A local start marker or an explicit runner event can confirm that work is in progress. A bar counts completed samples or contrasts for that stage, including cached Nextflow results. There is no estimated time remaining.
+- Elapsed execution time starts when the worker acquires the machine lock. Queue time displays separately while waiting. The start time persists in SQLite. Older runs may only have a combined R task and no recorded duration. Missing history is left unspecified.
+- **Ressources du Mac** uses `psutil` to show host-wide CPU and memory while a job is active. The free-space reading is for the volume containing the run folder. Advisory warnings appear below 10% available RAM or 5 GiB free disk space. These thresholds do not guarantee sufficient capacity and do not stop a job.
+- **Journal** shows the last 12,000 bytes of each available runner or workflow log. Use the download buttons for the complete files available at that moment. Logs can contain private paths and sample names. Failure suggestions are based on recognized messages and should be checked against the log.
+- Confirm **Annuler le calcul** to request a stop. Closing the app leaves the worker running. In-app notifications are shown while the interface monitors a job. If it finishes while Oakley is closed, reopen **Historique** to see its final status.
+
+The service reads `workflow.log`, `trace.tsv`, local Nextflow work markers, `run.json` and the runner log. New local bulk runs can also write `results/statistics.tsv` with stage, event, contrast index and Unix timestamp. The R script treats this file as optional. It is separate from the scientific tables.
+
 ## Local drafts
 
 Start typing in a new experiment or revision. Once **Brouillon enregistré** appears, you can quit and resume from **Brouillons** in the sidebar or **Reprendre un brouillon** on the home screen.

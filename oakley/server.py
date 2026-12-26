@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import Body, FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import jobs, plans, report, resources, workspace as local_state
+from . import jobs, plans, report, resources, progress, workspace as local_state
 from .bulk import Study, Options
 from .demos import demo
 from .workflow import ROOT
@@ -25,7 +25,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js","/progress.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -59,6 +59,11 @@ def javascript():
 @app.get("/advanced.js")
 def advanced():
     return FileResponse(WEB/"advanced.js",media_type="application/javascript")
+
+
+@app.get("/progress.js")
+def progress_script():
+    return FileResponse(WEB/"progress.js", media_type="application/javascript")
 
 
 @app.get("/drafts.js")
@@ -219,29 +224,42 @@ def files(folder):
                 yield str(src.relative_to(folder)),src
 
 
+@app.get("/api/activity")
+def activity(watch: list[str] = Query(default=[])):
+    # Include observed jobs even if the Mac slept during their completion.
+    with jobs.db() as conn:
+        placeholders = ",".join("?" for _ in watch) or "NULL"
+        return [dict(row) for row in conn.execute(f"""
+            SELECT id,status FROM jobs
+            WHERE status IN ('queued','running','cancelling') OR id IN ({placeholders})
+            ORDER BY created""", watch)]
+
+
 @app.get("/api/jobs/{key}")
 def detail(key:str):
-    state=jobs.status(key)
+    with jobs.db() as conn:
+        job = conn.execute("SELECT status,created,started,updated,error FROM jobs WHERE id=?", (key,)).fetchone()
+    if not job:
+        raise ValueError("Exécution introuvable")
+    state = job["status"]
     folder=jobs.RUNS/key
     output=folder/"results"
-    logs=[]
-    steps=[]
-    for p in (folder/"runner.log", folder/"qc/workflow.log",output/"workflow.log"):
-        if p.exists():
-            logs.append(jobs.tail(p))
-    for p in (folder/"qc/trace.tsv",output/"trace.tsv"):
-        if p.exists():
-            with p.open() as stream:
-                steps.extend(dict(name=r.get("name"),status=r.get("status"),duration=r.get("duration"))
-                             for r in csv.DictReader(stream,delimiter="\t"))
-    data={"state":state,"steps":steps,"log":"\n".join(logs),"files":[],"path":str(folder)}
+    logs = {}
+    for name in ("runner.log", "qc/workflow.log", "results/workflow.log"):
+        path = folder / name
+        if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(folder.resolve()):
+            logs[name] = jobs.tail(path)
+    log = "\n".join(logs.values())
+    tracking, steps = progress.snapshot(folder, job, log)
+    data = {"state":state, "steps":steps, "log":log, "logs":list(logs),
+            "progress":tracking, "files":[], "path":str(folder)}
     if state not in jobs.ACTIVE:
         data["files"]=[dict(name=name,size=p.stat().st_size) for name,p in files(folder)]
     if state=="completed":
-        data["run"]=json.loads((output/"run.json").read_text())
+        data["run"]=progress.read_record(output/"run.json")
         summary=output/"analysis/summary.json"
         if summary.exists():
-            data["stats"]=json.loads(summary.read_text())
+            data["stats"]=progress.read_record(summary) or None
     return data
 
 
