@@ -61,6 +61,33 @@ def heat(data):
     return graph(body,46+19*len(data["genes"]))
 
 
+def volcano_data(path, alpha):
+    """Keep every significant gene, even if they alone exceed the display budget."""
+    hits, background = [], []
+    with path.open(encoding="utf-8-sig") as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            if "NA" in (row["padj"], row["log2FoldChange"]):
+                continue
+            x, p = float(row["log2FoldChange"]), float(row["padj"])
+            if not (math.isfinite(x) and 0 <= p <= 1):
+                continue
+            (hits if p < alpha else background).append((row["gene_id"], x, p))
+    total = len(hits) + len(background)
+    budget = max(0, 5000 - len(hits))
+    if not budget:
+        background = []
+    elif len(background) > budget:
+        background = [background[i * len(background) // budget] for i in range(budget)]
+    points = []
+    for gene, x, p in reversed(hits + background):
+        color = ("#ce5349" if x > 0 else "#2855aa") if p < alpha else "#a5b5c4"
+        points.append((x, -math.log10(max(p, 1e-300)), color,
+                       f"{gene} · log2FC {x:.3g} · padj {p:.3g}", 2.8))
+    svg = scatter(points, "log2 du rapport d’expression", "−log10(p ajustée)")
+    label = f"{len(points)} points sur {total} gènes représentables, dont {len(hits)} significatifs"
+    return svg.replace("<svg ", f'<svg data-total="{total}" data-hits="{len(hits)}" aria-label="{label}" ', 1), label
+
+
 def generate(root):
     root=Path(root)
     out=root/"results"
@@ -123,17 +150,10 @@ def generate(root):
                "Jusqu’à 20 gènes variables, centrés et réduits par ligne. Le bleu indique une valeur sous la moyenne, le rouge une valeur supérieure.")
     for i,item in enumerate(stats.get("contrasts",[]),1):
         alpha=opts["alpha"]
-        with (out/"analysis"/f"DEG-{i}.tsv").open() as stream:
-            data=[r for r in csv.DictReader(stream,delimiter="\t") if r["padj"]!="NA" and r["log2FoldChange"]!="NA"]
-        # Représentation réduite et déterministe pour les très grandes tables.
-        selected=data if len(data)<=5000 else data[:1000]+data[1000::math.ceil((len(data)-1000)/4000)]
-        points=[]
-        for row in reversed(selected):
-            x,p=float(row["log2FoldChange"]),float(row["padj"])
-            color=("#ce5349" if x>0 else "#2855aa") if p<alpha else "#a5b5c4"
-            points.append((x,-math.log10(max(p,1e-300)),color,f'{row["gene_id"]} · log2FC {x:.3g} · padj {p:.3g}',2.8))
-        figure(f"volcano-{i}",item["label"],scatter(points,"log2 du rapport d’expression","−log10(p ajustée)"),
-               f'{item["tested"]} gènes avec p ajustée. Au seuil {alpha}, {item["up"]} hausses (rouge) et {item["down"]} baisses (bleu). {len(points)} points affichés. Un effet statistique demande une interprétation biologique.')
+        svg, label = volcano_data(out/"analysis"/f"DEG-{i}.tsv", alpha)
+        figure(f"volcano-{i}", item["label"], svg,
+               f'{item["tested"]} gènes avec p ajustée. Au seuil {alpha}, {item["up"]} hausses (rouge) et {item["down"]} baisses (bleu). '
+               f'{label}. Seuls les points hors seuil peuvent être échantillonnés.')
         sections.append(table(["Gène","log2FC","p ajustée"],[[r["gene_id"],f'{r["log2FoldChange"]:.3g}',f'{r["padj"]:.3g}'] for r in item["top"][:12]]))
         if item.get("enrichment"):
             sections.append("<h2>Surreprésentation</h2><p>"+esc(study["collection"])+" · Test hypergéométrique unilatéral, correction BH sur les ensembles représentés. Univers des gènes avec p ajustée. Les deux directions sont réunies.</p>"+table(
@@ -143,6 +163,10 @@ def generate(root):
     warning="".join(f"<li>{esc(w)}</li>" for w in run["warnings"])
     provenance=dict(options=opts,versions=run["versions"],design=stats.get("design"),experiment=study,
                     parameters=run["parameters"],inputs=manifest.get("files",manifest.get("inputs")))
+    if "revision" in request:
+        revision = request["revision"]
+        provenance["revision"] = {k:v for k,v in revision.items() if k != "plan"}
+        provenance["revision"]["source"] = revision["plan"]["source"]
     if (out/"design.json").exists():
         provenance["analysis"]=json.loads((out/"design.json").read_text())
     if (out/"tximport-session.txt").exists():
@@ -153,8 +177,10 @@ def generate(root):
 <style>body{{font:15px/1.55 -apple-system,sans-serif;max-width:820px;margin:42px auto;padding:0 24px;color:#213451}}h2{{margin:36px 0 12px}}h1{{line-height:1.15}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #dfe7ea;padding:7px}}th,b{{color:#007667}}p,li{{color:#536379}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}}svg,table{{break-inside:avoid}}h2{{break-after:avoid}}@media print{{body{{margin:0;font-size:11px}}table{{break-inside:auto}}tr{{break-inside:avoid}}td{{overflow-wrap:anywhere}}}}</style>
 <b>OAKLEY &nbsp; / &nbsp; BULK RNA-SEQ</b><h1>{esc(study['name'])}</h1>
 <p>{esc(study['project'])} · {esc(study['organism'])} · {esc(root.name)}</p>
-<p>{esc(study.get('provenance',''))}</p>{''.join(sections)}
-<h2>Avertissements et limites</h2><ul>{warning}</ul>
+<p>{esc(study.get('provenance',''))}</p>
+{'<h2>Avertissements ('+str(len(run["warnings"]))+')</h2><ul>'+warning+'</ul>' if warning else ''}
+{''.join(sections)}
+<h2>Limites</h2>
 <p>Les versions de référence et le caractère brut des matrices importées sont déclaratifs. Examiner le plan expérimental, les biais et les tailles d’effet avant interprétation. Les simulations servent aux tests logiciels.</p>
 <h2>Provenance locale</h2><p>Ce document contient des chemins et des métadonnées. Les vérifier avant tout partage.</p>
 <pre>{esc(json.dumps(provenance,ensure_ascii=False,indent=2))}</pre></html>"""

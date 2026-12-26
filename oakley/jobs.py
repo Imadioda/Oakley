@@ -7,12 +7,14 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .bulk import Study, Options
+from . import plans
+from .bulk import Study, prepare
 from .workflow import ROOT
 
 HOME = Path(os.environ.get("OAKLEY_HOME", ROOT / ".oakley/library")).resolve()
@@ -38,6 +40,11 @@ def init():
         c.executescript("""
         CREATE TABLE IF NOT EXISTS studies(
             id TEXT PRIMARY KEY, created REAL, spec TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS study_versions(
+            study_id TEXT PRIMARY KEY REFERENCES studies(id),
+            family TEXT NOT NULL, parent_id TEXT REFERENCES studies(id),
+            number INTEGER NOT NULL, plan TEXT NOT NULL,
+            UNIQUE(family, number));
         CREATE TABLE IF NOT EXISTS jobs(
             id TEXT PRIMARY KEY, study_id TEXT REFERENCES studies(id),
             created REAL, updated REAL, status TEXT, options TEXT, error TEXT, pid INTEGER);
@@ -53,17 +60,41 @@ def init():
                 c.execute("UPDATE jobs SET status='failed',error='Exécuteur interrompu' WHERE id=?",(r["id"],))
 
 
-def create(study):
-    key=uuid.uuid4().hex
+def review(study):
+    before = plans.fingerprint(study)
+    with tempfile.TemporaryDirectory(dir=HOME) as tmp:
+        mode = {"matrix": "explore", "bam": "counts", "fastq": "qc"}[study.source]
+        data = prepare(study, mode, Path(tmp))
+        return data, plans.snapshot(study, data, before)
+
+
+def create(study, expected=None, parent_id=None):
+    _, plan = review(study)
+    if expected is not None and plans.signature(plan) != expected:
+        raise ValueError(plans.CHANGED)
+    key = uuid.uuid4().hex
     with db() as c:
-        c.execute("INSERT INTO studies VALUES(?,?,?)",(key,time.time(),study.model_dump_json()))
+        c.execute("BEGIN IMMEDIATE")
+        family, number = key, 1
+        if parent_id:
+            parent = c.execute("""SELECT COALESCE(v.family,s.id) FROM studies s
+                LEFT JOIN study_versions v ON v.study_id=s.id WHERE s.id=?""", (parent_id,)).fetchone()
+            if not parent:
+                raise ValueError("Version d’origine introuvable.")
+            family = parent[0]
+            number = c.execute("SELECT COALESCE(MAX(number),1)+1 FROM study_versions WHERE family=?",
+                               (family,)).fetchone()[0]
+        c.execute("INSERT INTO studies VALUES(?,?,?)", (key, time.time(), study.model_dump_json()))
+        c.execute("INSERT INTO study_versions VALUES(?,?,?,?,?)",
+                  (key, family, parent_id, number, json.dumps(plan)))
     return key
 
 
 def listing():
     with db() as c:
-        studies=[dict(id=r["id"],created=r["created"],spec=json.loads(r["spec"]))
-                 for r in c.execute("SELECT * FROM studies ORDER BY created DESC")]
+        studies=[{**dict(r), "spec": json.loads(r["spec"])} for r in c.execute("""
+            SELECT s.id,s.created,s.spec,v.number AS revision,v.parent_id,COALESCE(v.family,s.id) AS family
+            FROM studies s LEFT JOIN study_versions v ON v.study_id=s.id ORDER BY s.created DESC""")]
         jobs=[{**dict(r),"options":json.loads(r["options"])} for r in c.execute(
             "SELECT id,study_id,created,updated,status,options,error FROM jobs ORDER BY created DESC")]
     return {"studies":studies,"jobs":jobs}
@@ -94,11 +125,18 @@ def launch(study_id,options):
     key=uuid.uuid4().hex
     folder=RUNS/key
     with db() as c:
-        found=c.execute("SELECT spec FROM studies WHERE id=?",(study_id,)).fetchone()
+        found=c.execute("""SELECT s.spec, v.* FROM studies s
+            LEFT JOIN study_versions v ON v.study_id=s.id WHERE s.id=?""",(study_id,)).fetchone()
         if not found:
             raise ValueError("Expérience introuvable")
+        if found["number"] is None:
+            raise ValueError("Expérience antérieure au versionnement. Vérifiez le plan dans une nouvelle version.")
+        revision = dict(study_id=study_id, family=found["family"], number=found["number"],
+                        parent_id=found["parent_id"], plan=json.loads(found["plan"]))
+        spec = json.loads(found["spec"])
+        plans.verify(Study(**spec), revision)
         folder.mkdir(mode=0o700)
-        request={"study":json.loads(found["spec"]),"options":options.model_dump()}
+        request={"study":spec,"options":options.model_dump(),"revision":revision}
         (folder/"job.json").write_text(json.dumps(request,indent=2))
         c.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)",
                   (key,study_id,time.time(),time.time(),"queued",options.model_dump_json(),None,None))

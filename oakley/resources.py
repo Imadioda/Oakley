@@ -24,6 +24,15 @@ from .workflow import ROOT
 
 SPECIES={"homo_sapiens":"GRCh38","mus_musculus":"GRCm39","drosophila_melanogaster":"BDGP6.46",
          "caenorhabditis_elegans":"WBcel235","saccharomyces_cerevisiae":"R64-1-1"}
+# Only infer an NCBI taxon from a complete, unambiguous scientific name.
+TAXA = {"homo_sapiens": 9606, "mus_musculus": 10090, "drosophila_melanogaster": 7227,
+        "caenorhabditis_elegans": 6239, "saccharomyces_cerevisiae": 4932}
+
+
+def taxon(organism):
+    return TAXA.get("_".join(organism.casefold().replace("_", " ").split()))
+
+
 LIBRARIES=["GO_Biological_Process_2025","GO_Cellular_Component_2025",
            "GO_Molecular_Function_2025","KEGG_2021_Human","Reactome_Pathways_2024"]
 RESERVE=2**30
@@ -35,7 +44,8 @@ class Resource(Model):
     release: int = Field(default=113,ge=110,le=116)
     cdna: bool = False
     annotation_only: bool = False
-    species: int = Field(default=9606,ge=1,le=99999999)
+    species: int | None = Field(default=None,ge=1,le=99999999)
+    organism: str = ""
     score: int = Field(default=700,ge=0,le=1000)
     consent: bool = False
 
@@ -58,6 +68,11 @@ class Resource(Model):
         if self.kind=="reference" and self.accession not in SPECIES:
             raise ValueError("Organisme inconnu.")
         if self.kind=="string":
+            if self.species is None:
+                raise ValueError("Indiquez le taxon NCBI avant l’envoi à STRING.")
+            known = taxon(self.organism)
+            if known and self.species != known:
+                raise ValueError(f"Taxon incompatible avec {self.organism}. Taxon attendu : {known}.")
             ids=list(dict.fromkeys(self.accession.replace(","," ").split()))
             if not self.consent or not 2<=len(ids)<=100 or any(not re.fullmatch(r"[\w.-]{1,80}",x) for x in ids):
                 raise ValueError("Confirmez l’envoi à STRING de 2 à 100 identifiants distincts.")
@@ -262,9 +277,19 @@ def listing():
     return sorted(records,key=lambda r:r["created"],reverse=True)
 
 
+def cache_key(request):
+    # Older non-STRING entries recorded the unused default human taxon.
+    values = dict(request)
+    values.pop("organism", None)
+    if values["kind"] != "string":
+        values.pop("species", None)
+    return values
+
+
 def launch(req):
+    key_fields = cache_key(req.model_dump())
     for rec in listing():
-        if rec["request"]==req.model_dump() and rec["state"] in ("running","queued","completed"):
+        if cache_key(rec["request"]) == key_fields and rec["state"] in ("running","queued","completed"):
             paths=list(rec.get("files",{}).values())+[f for row in rec.get("samples",{}).values() for f in row]
             if all(Path(f).is_file() for f in paths):return rec["id"]
     key=uuid.uuid4().hex

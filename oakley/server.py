@@ -2,19 +2,19 @@
 import csv
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
 import sys
-import tempfile
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Request, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import jobs, resources
-from .bulk import Study, Options, prepare
+from . import jobs, plans, report, resources
+from .bulk import Study, Options
 from .demos import demo
 from .workflow import ROOT
 
@@ -25,7 +25,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -61,6 +61,11 @@ def advanced():
     return FileResponse(WEB/"advanced.js",media_type="application/javascript")
 
 
+@app.get("/workspace.js")
+def workspace():
+    return FileResponse(WEB/"workspace.js",media_type="application/javascript")
+
+
 @app.get("/api/resources")
 def catalog():
     return dict(items=resources.listing(),species=resources.SPECIES,libraries=resources.LIBRARIES)
@@ -92,7 +97,10 @@ def network_file(key:str):
 
 @app.get("/api/home")
 def home():
-    return {**jobs.listing(),"free":round(shutil.disk_usage(ROOT).free/2**30,1),
+    library = jobs.listing()
+    for study in library["studies"]:
+        study["taxon"] = resources.taxon(study["spec"]["organism"])
+    return {**library,"free":round(shutil.disk_usage(ROOT).free/2**30,1),
             "location":str(jobs.RUNS),"public":(ROOT/".oakley/pasilla/samples.csv").exists()}
 
 
@@ -102,18 +110,43 @@ def example(public:bool=False,extended:bool=False):
 
 
 @app.post("/api/inspect")
-def inspect(spec:Study):
-    with tempfile.TemporaryDirectory(dir=jobs.HOME) as tmp:
-        mode={"matrix":"explore","bam":"counts","fastq":"qc"}[spec.source]
-        data=prepare(spec,mode,Path(tmp))
-        return {"samples":[dict(id=s.sample_id,group=s.group,replicate=s.replicate,batch=s.batch) for s in data.samples],
-                "warnings":data.warnings}
+def inspect(spec:Study, parent_id:str | None=None):
+    data, plan = jobs.review(spec)
+    differences = []
+    if parent_id:
+        with jobs.db() as c:
+            previous = c.execute("SELECT plan FROM study_versions WHERE study_id=?", (parent_id,)).fetchone()
+        if previous:
+            differences = plans.changes(json.loads(previous["plan"]), plan)
+    return {"samples":[dict(id=s.sample_id,group=s.group,replicate=s.replicate,batch=s.batch) for s in data.samples],
+            "warnings":data.warnings, "plan_signature":plans.signature(plan), "changes":differences}
 
 
 @app.post("/api/studies")
-def save(spec:Study):
-    inspect(spec)
-    return {"id":jobs.create(spec)}
+def save(spec:Study, plan_signature:str, parent_id:str | None=None):
+    return {"id":jobs.create(spec, plan_signature, parent_id)}
+
+
+@app.get("/api/studies/{key}/samples")
+def saved_samples(key: str):
+    """Only show a stored plan or a named historical run, never today's CSV."""
+    with jobs.db() as c:
+        row = c.execute("""SELECT v.plan FROM studies s LEFT JOIN study_versions v
+                           ON v.study_id=s.id WHERE s.id=?""", (key,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Expérience introuvable")
+        if row["plan"]:
+            return {"samples": json.loads(row["plan"])["samples"], "run": None}
+        last = c.execute("""SELECT id FROM jobs WHERE study_id=? AND status='completed'
+                            ORDER BY created DESC LIMIT 1""", (key,)).fetchone()
+    if last:
+        path = jobs.RUNS / last["id"] / "results/manifest.oakley.json"
+        if path.is_file():
+            document = json.loads(path.read_text(encoding="utf-8"))
+            samples = document.get("samples") if isinstance(document, dict) else None
+            if isinstance(samples, list):
+                return {"samples": samples, "run": last["id"]}
+    return {"samples": [], "run": None}
 
 
 @app.post("/api/studies/{key}/launch",status_code=202)
@@ -169,6 +202,18 @@ def download(key:str, name:str):
     path=dict(files(jobs.RUNS/key)).get(name)
     if not path:
         raise HTTPException(404,"Fichier indisponible")
+    # Serve a corrected view of historical plots without changing archived files.
+    match = re.fullmatch(r"results/volcano-([1-9]\d*)\.svg", name)
+    if match:
+        table = path.parent / "analysis" / f"DEG-{match[1]}.tsv"
+        request = path.parent.parent / "job.json"
+        with path.open("rb") as stream:
+            legacy = b"data-hits=" not in stream.read(256)
+        if legacy and table.is_file() and request.is_file():
+            alpha = json.loads(request.read_text())["options"]["alpha"]
+            svg, _ = report.volcano_data(table, alpha)
+            return Response(svg, media_type="image/svg+xml",
+                            headers={"Content-Disposition": f'attachment; filename="{path.name}"'})
     return FileResponse(path,filename=path.name)
 
 

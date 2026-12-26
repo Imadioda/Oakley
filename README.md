@@ -1,4 +1,6 @@
-# Oakley v2
+# Oakley
+
+**Development branch · V3.2.** The [desktop workspace](docs/usage.md#desktop-workspace) brings data, experimental design, pipeline settings and results together in four tabs. See [versioned sample plans](docs/extended-analysis.md#versioned-sample-plans) for the new checks and archive behavior. The [published v2 source](https://github.com/Imadioda/Oakley/tree/v2) and its historical limitations are documented below.
 
 **Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a gene count matrix. Choose a final step and Oakley runs the required Nextflow workflows locally, tracks progress and collects the results in your experiment history.
 
@@ -104,7 +106,7 @@ LC_ALL=en_US.UTF-8 Rscript --vanilla scripts/setup_stats.R
 
 1. Open **Exemples** and choose **Simulation FASTQ**. The generated dataset contains six synthetic samples in two groups.
 2. Click **Vérifier les données**. Review the sample table and the prefilled B versus A contrast, then choose **Créer l’expérience**.
-3. Choose **Expression différentielle** as the final stage. Enable fastp to compare read quality before and after filtering. Keep the example's STAR overhang of 59 for its 60-base reads.
+3. In **Pipeline**, choose **Expression différentielle** as the final stage. Select **Contrôle qualité** to enable fastp and compare read quality before and after filtering. In **Alignement**, keep the example's STAR overhang of 59 for its 60-base reads.
 4. Click **Lancer l’analyse**. Follow the run in **Historique**. When it finishes, open **Figures**, search **Gènes** or download **Rapport HTML**.
 
 For a factorial example with 24 synthetic samples and preconfigured analysis modules, open **Exemples → Plan factoriel**.

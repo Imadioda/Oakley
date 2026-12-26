@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from . import align, qc
+from . import align, qc, plans
 from .importer import check_design, load_experiment, read_samples, verify_manifest
 from .extensions import Analysis, annotate, design_rows, digest, prepare_annotation
 from .models import Contrast, Metadata, Model, Text
@@ -196,12 +196,18 @@ def collect(output,params,warnings):
     return metrics
 
 
-def run(study,opts,root):
+def run(study,opts,root,revision=None):
     root=Path(root).resolve()
     root.mkdir(exist_ok=True,parents=True)
-    (root/"request.json").write_text(json.dumps(dict(study=study.model_dump(),options=opts.model_dump()),indent=2))
+    request = dict(study=study.model_dump(), options=opts.model_dump())
+    if revision is not None:
+        request["revision"] = revision
+        plans.verify(study, revision)
+    (root/"request.json").write_text(json.dumps(request,indent=2))
     print("Vérification des entrées et du plan expérimental",flush=True)
     manifest=prepare(study,opts.mode,root)
+    if revision is not None:
+        plans.verify(study, revision, manifest)
     snapshot=root/"input.oakley.json"
     snapshot.write_text(manifest.model_dump_json(indent=2))
     output=root/"results"
@@ -292,4 +298,4 @@ def run(study,opts,root):
 
 if __name__=="__main__":
     data=json.loads(Path(sys.argv[1]).read_text())
-    run(Study(**data["study"]),Options(**data["options"]),Path(sys.argv[2]))
+    run(Study(**data["study"]),Options(**data["options"]),Path(sys.argv[2]),data.get("revision"))

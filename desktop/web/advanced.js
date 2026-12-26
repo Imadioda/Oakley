@@ -4,7 +4,7 @@ let catalog={items:[],libraries:[],species:{}};
 const kinds={geo:"GEO",reads:"SRA / ENA",reference:"Ensembl",pathways:"GO et voies",string:"STRING"};
 const listOf=v=>v.trim().split(/[,\s]+/).filter(Boolean);
 const asItems=values=>Object.fromEntries(values.map(v=>[v,v.replaceAll("_"," ")]));
-function resourceForm(kind){
+function resourceForm(kind,study=null){
   const node=$("#resourceForm");
   node.innerHTML={
     geo:`<h2>Matrice publique GEO</h2><p>Table de comptages entiers fournie en supplément d’une série. Confirmez sa provenance avant l’analyse.</p>
@@ -19,11 +19,21 @@ function resourceForm(kind){
          ${select("accession","Collection",asItems(catalog.libraries))}`,
     string:`<h2>Associations protéiques STRING</h2><p>Les arêtes indiquent des associations fonctionnelles ou physiques. Le score exprime le niveau de confiance.</p>
          ${input("accession","Symboles ou identifiants séparés par des espaces","","placeholder='TP53 MDM2 CDK2'")}
-         <div class="grid">${input("species","Identifiant taxonomique NCBI",9606,'type="number" min="1"') }
+         ${study?note("Organisme de l’expérience · "+study.spec.organism+(study.taxon?"":" · Taxon inconnu, précisez-le avant envoi."),study.taxon?"":"warn"):""}
+         <div class="grid">${input("species","Identifiant taxonomique NCBI",study?.taxon||"", 'type="number" min="1" '+(study?.taxon?"readonly":""))}
          ${input("score","Score minimal de 0 à 1 000",700,'type="number" min="0" max="1000"')}</div>
          ${check("consent","J’autorise l’envoi de ces identifiants à STRING.",false)}`
   }[kind]+`<div class="row spread footer"><small>${num(home.free)} Gio disponibles sur ce Mac</small><button class="primary" id="retrieve">${kind==="string"?"Interroger STRING":"Télécharger"}</button></div>`;
   document.querySelectorAll("[data-kind]").forEach(el=>el.classList.toggle("selected",el.dataset.kind===kind));
+  if(kind==="string"){
+    const ready=()=>$("#retrieve").disabled=!$("#consent").checked||!(+value("species")>0);
+    $("#consent").onchange=ready;
+    for(const id of ["species","accession","score"])$("#"+id).oninput=()=>{
+      $("#consent").checked=false;
+      ready()
+    };
+    ready()
+  }
   $("#retrieve").onclick=async ev=>{
     const button=ev.currentTarget;
     button.disabled=true;
@@ -31,7 +41,7 @@ function resourceForm(kind){
       const payload={kind,accession:value("accession")};
       if(kind==="geo")payload.filename=value("filename");
       if(kind==="reference")Object.assign(payload,{release:+value("release"),cdna:$("#cdna").checked,annotation_only:$("#annotationOnly").checked});
-      if(kind==="string")Object.assign(payload,{species:+value("species"),score:+value("score"),consent:$("#consent").checked});
+      if(kind==="string")Object.assign(payload,{organism:study?.spec.organism||"",species:+value("species"),score:+value("score"),consent:$("#consent").checked});
       await api("/api/resources",payload);
       if(view==="resources")await updateCatalog();
     }finally{button.disabled=false}
@@ -61,14 +71,14 @@ async function updateCatalog(){
   }).join("")||'<p class="quiet">Les téléchargements apparaîtront ici.</p>';
   if(catalog.items.some(i=>active(i.state)))timer=setTimeout(updateCatalog,2500)
 }
-async function showResources(kind="geo",genes=""){
+async function showResources(kind="geo",genes="",study=null){
   origin="resources";switchTo("resources","Ressources");
   page.innerHTML=`<div class="tabs">${Object.entries(kinds).map(([k,label])=>`<button data-kind="${k}">${label}</button>`).join("")}</div>
     <div class="resources"><div><section class="panel" id="resourceForm"></section><div id="resourceDetail"></div></div>
     <section class="panel"><h2>Bibliothèque locale</h2><div id="downloads"></div></section></div>`;
   await updateCatalog();
   if(view!=="resources")return;
-  resourceForm(kind);
+  resourceForm(kind,study);
   if(genes)$("#accession").value=genes;
   page.onclick=ev=>{
     if(view!=="resources")return;
@@ -213,7 +223,22 @@ function interactivePlot(el,svg){
   const marks=[...svg.querySelectorAll("circle,rect")];
   const colors=[...new Set(marks.map(m=>m.getAttribute("fill")))];
   const alternate=["#006f72","#ce5f09","#80559c","#2a5ca9","#996328"];
+  const legend=el.closest(".panel").querySelector("p");
+  const count=el.parentElement.querySelector(".plotCount");
+  const renderedHits=volcano?marks.filter(m=>m.localName==="circle"&&m.getAttribute("fill")!=="#a5b5c4").length:0;
   const apply=()=>{
+    tools.querySelector("output").textContent="Survolez un élément pour lire sa valeur.";
+    const alt=palette.value==="alternate";
+    if(volcano){
+      legend.textContent=(alt?"Orange · hausse, turquoise · baisse.":"Rouge · hausse, bleu · baisse.")+
+        (only.checked?"":" Gris · hors seuil. Seuls les points hors seuil peuvent être échantillonnés.");
+      if(count)count.textContent=only.checked
+        ?num(renderedHits)+" gènes significatifs affichés sur "+num(+svg.dataset.hits)
+        :svg.getAttribute("aria-label")
+    }else if(!pca){
+      legend.textContent="Gènes les plus variables, centrés et réduits par ligne. "+
+        (alt?"Turquoise · faible, orange · élevé.":"Bleu · faible, rouge · élevé.")
+    }
     svg.style.maxWidth="none";svg.style.width=slider.value+"%";
     marks.forEach(m=>{
       const color=m.getAttribute("fill");
@@ -221,6 +246,7 @@ function interactivePlot(el,svg){
       m.style.display=only?.checked&&color==="#a5b5c4"?"none":""
     })
   };
+  apply();
   palette.onchange=apply;if(only)only.onchange=apply;
   slider.oninput=()=>{svg.style.maxWidth="none";svg.style.width=slider.value+"%"};
   tools.querySelector("button").onclick=()=>{slider.value=100;palette.selectedIndex=0;if(only)only.checked=false;apply()};

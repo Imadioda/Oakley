@@ -81,7 +81,7 @@ class ExtensionTests(unittest.TestCase):
         for kind,name in [("geo","../foo"),("reads","SRR555555 SRR555555"),
                           ("reference","unknown"),("pathways","malformed"),("string","A B")]:
             with self.assertRaises(ValueError):Resource(kind=kind,accession=name)
-        self.assertEqual(Resource(kind="string",accession="A B A",consent=True).accession,"A B")
+        self.assertEqual(Resource(kind="string",accession="A B A",species=9606,consent=True).accession,"A B")
 
     def test_ena_pair(self):
         run="ERR123456"

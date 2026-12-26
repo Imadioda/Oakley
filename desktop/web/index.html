@@ -8,26 +8,33 @@
   <link rel="stylesheet" href="/ui.css">
 </head>
 <body>
-  <aside id="rail">
-    <div class="workspace">Bulk RNA-seq</div>
+  <div class="topbar">
+    <button id="menu" aria-label="Afficher ou masquer la navigation" aria-expanded="true" aria-controls="rail"></button>
+    <nav id="crumbs" aria-label="Fil d’Ariane"></nav>
+    <span class="engine"><i></i>Moteur local <small id="free"></small></span>
+  </div>
+  <div id="shade" hidden></div>
+  <aside id="rail" aria-label="Navigation">
+    <div class="workspace">Espace de travail</div>
     <nav id="nav" aria-label="Espace de travail"></nav>
     <div class="projectLabel">Projets</div>
     <nav id="projects" aria-label="Projets"></nav>
     <div class="railFoot">
       <button id="help" data-nav="help">Aide et raccourcis</button>
-      <div class="local"><i></i> Moteur local<small id="free"></small></div>
     </div>
   </aside>
   <main>
     <header>
-      <button id="menu" aria-label="Menu" aria-expanded="false" aria-controls="rail">☰</button>
       <button id="back" class="flat" hidden></button>
-      <h1 tabindex="-1"></h1>
+      <div class="heading"><h1 tabindex="-1"></h1><p id="subtitle" hidden></p></div>
       <button id="new" class="primary" data-new><span>Nouvelle expérience</span></button>
+      <button id="clone" hidden>Créer une version</button>
     </header>
+    <div id="workspaceTabs" hidden></div>
     <div id="page" aria-busy="true"><p>Ouverture de la bibliothèque…</p></div>
   </main>
   <div id="toast" role="alert" hidden></div>
   <script src="/ui.js"></script>
   <script src="/advanced.js"></script>
+  <script src="/workspace.js"></script>
 </body></html>

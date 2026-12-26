@@ -2,6 +2,19 @@
 
 Start with the [desktop build and walkthrough](../README.md#build-and-run). Run all commands from the repository root. The command-line examples below use new output paths. Choose a different path for each rerun.
 
+## Desktop workspace
+
+Use the sidebar button or Command + backslash to hide the project list. In a narrow window, press Escape to dismiss the sidebar. Open an experiment and use the arrow keys while focused on a tab to switch sections.
+
+| Tab | What to check |
+| --- | --- |
+| Données | Review file paths, reference versions and provenance. Expand the FASTQ list for the saved paths per sample. |
+| Plan expérimental | Check the contrasts, model and sample assignments. The sample table comes from the saved version. For V2 archives, Oakley labels the most recent completed run and reads its manifest when available. |
+| Pipeline | Choose the final stage, then select steps on the canvas or use the arrows at the bottom. The side panel shows inputs, outputs and applicable run settings. The steps describe the configured analysis and may share inputs. |
+| Résultats | Open an execution to review its summary, figures, genes, files or log. Available sections depend on the execution. |
+
+Switching between these tabs keeps the current settings until you leave the experiment or open a run. Only **Lancer l’analyse** submits a job. Use **Créer une version** to revise an experimental design or revalidate a V2 archive. Earlier results stay attached to their original version.
+
 ## Environment
 
 The following versions describe the development machine. External bioinformatics tools and R packages are installed separately. The repository pins Nextflow, the Python service and the MultiQC environment.
@@ -116,7 +129,7 @@ Desktop jobs live under `.oakley/library/runs/<run-id>/`. The top level holds th
 
 For paired reads, STAR reports pairs while fastp counts each end. featureCounts uses exon features grouped by `gene_id`, the chosen strand setting and `-p --countReadPairs -B` for paired fragments. Confirm strandedness with the library preparation protocol.
 
-PCA uses up to 500 variable genes. The heatmap uses up to 20, standardized within each gene. Volcano plots display at most 5,000 points. Consult the complete differential expression table for all genes, including those with missing adjusted p-values.
+PCA uses up to 500 variable genes. The heatmap uses up to 20, standardized within each gene. Volcano plots retain every significant gene with finite coordinates. Only background points are sampled to target 5,000 marks. The figure can exceed that target if more genes are significant. Consult the complete differential expression table for all genes, including those with missing adjusted p-values.
 
 ## Validation
 

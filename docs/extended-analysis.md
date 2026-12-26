@@ -1,6 +1,12 @@
 # Extended bulk RNA-seq workflows
 
-The application runs locally. Network access is used when you request public data or submit a STRING query. New analysis settings belong to an experiment. Use **Dupliquer et modifier** to change an existing plan without modifying its previous runs.
+The application runs locally. Network access is used when you request public data or submit a STRING query. New analysis settings belong to an experiment. Use **Créer une version** to revise an experiment without changing previous runs.
+
+### Versioned sample plans
+
+The local V3.1 development branch stores the checked sample assignments, resolved CSV path and SHA-256 digest with each new experiment revision. It also checks the alignment manifest for BAM imports. Saving a revision requires the signature returned by the input check. Launching checks the CSV again before queueing and the worker checks the parsed plan before computation. Even a formatting-only CSV change requires revalidation. Inspect the changes in **Plan expérimental** before saving.
+
+Older experiments are read-only archives. Open an archive and choose **Créer une version** to validate the current files before a new analysis. Oakley cannot reconstruct an unsaved historical CSV. Existing jobs and original reports stay intact. For historical volcano plots, the app uses the original DEG table and threshold when available. External inputs such as FASTQ and count matrices remain on disk. The plan digest does not cover their contents.
 
 ## Setup
 
@@ -28,7 +34,7 @@ Choose **Ressources** before creating the experiment. A detached worker download
 | SRA / ENA | Up to 24 SRR, ERR or DRR run accessions | Public single or paired FASTQ files mirrored by [ENA](https://ena-docs.readthedocs.io/en/latest/retrieval/file-download.html). Metadata is queried over HTTPS. Public FASTQ files use the provider's HTTP service with size and MD5 checks. A run can be a technical replicate. Combine technical replicates before inference. |
 | Ensembl | Species, release, optional cDNA | Matching GTF and top-level genomic FASTA from [Ensembl](https://www.ensembl.org/info/data/ftp/index.html), or annotation alone. The catalog covers human, mouse, fly, worm and budding yeast. An assembly name that changes across releases can make a particular combination unavailable. |
 | GO et voies | A versioned gene set collection | GO biological process, cellular component, molecular function, KEGG and Reactome via [Enrichr](https://maayanlab.cloud/Enrichr/). Use compatible human gene symbols or bring your own species-specific GMT. |
-| STRING | 2–100 protein or gene identifiers, NCBI taxon and confidence threshold | The [STRING API](https://string-db.org/help/api/) receives identifiers and taxon only after confirmation. The mapping and edge table are kept locally. A circular view is available for up to 40 connected nodes. Scores describe functional associations and do not establish direct binding. |
+| STRING | 2–100 protein or gene identifiers, NCBI taxon and confidence threshold | The form suggests a taxon only for recognized scientific names in the local reference catalog. Otherwise provide the NCBI taxon manually. The [STRING API](https://string-db.org/help/api/) receives identifiers and taxon only after confirmation. The mapping and edge table are kept locally. A circular view is available for up to 40 connected nodes. Scores describe functional associations and do not establish direct binding. |
 
 For references and gene sets, select the downloaded entry in the experiment form. For reads and matrices, use **Définir les groupes** to generate a sample CSV. Keep the downloaded files in place. The application stores paths in the experiment.
 

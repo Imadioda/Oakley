@@ -1,0 +1,68 @@
+"""Versioned sample plans for desktop runs. No read files are copied."""
+import hashlib
+import json
+from pathlib import Path
+
+from .extensions import digest
+
+CHANGED = ("Les métadonnées ont changé depuis la vérification. "
+           "Vérifiez à nouveau les échantillons et enregistrez une nouvelle version.")
+
+
+def fingerprint(study):
+    """Include the resolved CSV path since FASTQ paths can be relative to it."""
+    try:
+        extra = None
+        if study.source == "bam":
+            manifest = Path(study.bam_dir) / "manifest.oakley.json"
+            raw = manifest.read_bytes()
+            extra = hashlib.sha256(raw).hexdigest()
+            path = next(f["path"] for f in json.loads(raw)["files"] if f["role"] == "samples_csv")
+        else:
+            path = study.samples_csv
+        csv = Path(path).expanduser().resolve(strict=True)
+        return {"csv": str(csv), "sha256": digest(csv), "alignment_sha256": extra}
+    except (OSError, KeyError, StopIteration, json.JSONDecodeError) as exc:
+        raise ValueError("CSV ou manifeste d’alignement inaccessible. Vérifiez les fichiers de l’expérience.") from exc
+
+
+def snapshot(study, manifest, before):
+    if fingerprint(study) != before:
+        raise ValueError(CHANGED)
+    return {"source": before, "samples": [s.model_dump(mode="json") for s in manifest.samples]}
+
+
+def signature(plan):
+    data = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def verify(study, revision, manifest=None):
+    if fingerprint(study) != revision["plan"]["source"]:
+        raise ValueError(CHANGED)
+    if manifest is not None:
+        samples = [s.model_dump(mode="json") for s in manifest.samples]
+        if samples != revision["plan"]["samples"]:
+            raise ValueError(CHANGED)
+
+
+def changes(previous, current):
+    """Describe actual annotation changes, ignoring the order of the rows."""
+    old = {s["sample_id"]: s for s in previous["samples"]}
+    new = {s["sample_id"]: s for s in current["samples"]}
+    result = []
+    for key in sorted(old.keys() | new.keys()):
+        if key not in old or key not in new:
+            result.append(f"{key} · échantillon " + ("ajouté" if key in new else "retiré"))
+        else:
+            for field, value in new[key].items():
+                prior = old[key].get(field)
+                if prior == value:
+                    continue
+                if field == "group":
+                    result.append(f"{key} · groupe {prior} → {value}")
+                else:
+                    label = {"batch": "lot", "replicate": "réplicat", "covariates": "covariables",
+                             "tissue": "tissu", "duration": "durée"}.get(field, field)
+                    result.append(f"{key} · modification du champ « {label} »")
+    return result
