@@ -74,8 +74,10 @@ $("#new").insertAdjacentHTML("afterbegin",sym("plus"));
 $("#help").insertAdjacentHTML("afterbegin",sym("help"));
 $("#back").innerHTML=sym("back");
 function switchTo(v,label){
+  drafts.leave();
   clearTimeout(timer);page.onclick=null;view=v;epoch++;
   document.body.dataset.view=v;
+  drafts.paint();
   delete document.body.dataset.section;
   page.removeAttribute("role");
   page.removeAttribute("aria-labelledby");
@@ -178,7 +180,8 @@ function showInfo(k){
     <h2>Retrouver les résultats</h2><p>Dans <button class="flat" data-nav="history">Historique</button> ouvrez une exécution pour suivre sa progression, lire son journal ou télécharger un fichier. Le rapport HTML peut être imprimé en PDF depuis le navigateur.</p>
     <h2>Parcourir une expérience</h2><p>Consultez les données et le plan enregistrés, puis sélectionnez une étape dans Pipeline pour afficher ses entrées et sorties. Résultats réunit les exécutions de cette version. Une archive V2 reste consultable. Utilisez Créer une version pour la relancer.</p>
     <h2>Modifier le pipeline</h2><p>Utilisez Ajouter pour compléter le parcours. Cliquez sur une étape pour régler ses paramètres ou la retirer. Déplacez les étapes à poignée avec les flèches du panneau ou par glisser-déposer. Les analyses par contraste accompagnent l’expression différentielle.</p>
-    <p>Vérifier le plan contrôle les dépendances et les métadonnées. Dans Modèles, enregistrez un parcours avant de quitter l’expérience pour le réutiliser sur des données compatibles.</p>
+    <p>Vérifier le plan contrôle les dépendances et les métadonnées. Dans Modèles, enregistrez un parcours pour le réutiliser sur des données compatibles.</p>
+    <h2>Reprendre le travail</h2><p>Ouvrez Brouillons pour retrouver les formulaires et pipelines enregistrés sur ce Mac. Une expérience validée conserve son plan d’origine. Le pipeline reprend les réglages en attente de lancement.</p>
     <h2>Raccourcis</h2><p><kbd>⌘ \\</kbd> Afficher ou masquer la navigation</p><p><kbd>⌘ F</kbd> Rechercher dans la liste affichée</p><p><kbd>⌘ N</kbd> Créer une expérience</p><p><kbd>Échap</kbd> Fermer le menu ou effacer une recherche</p>
     <h2>Stockage local</h2><p>Gardez les données importées à leur emplacement. Les résultats sont enregistrés dans le dossier suivant.</p><code class="break">${esc(home.location)}</code></div>`
 }
@@ -187,11 +190,14 @@ const pick=(id,label,v="",folder=false)=>`<div class="wide"><label for="${id}">$
 const check=(id,label,on)=>`<label class="check"><input type="checkbox" id="${id}" ${on?"checked":""}>${esc(label)}</label>`;
 const select=(id,label,items,v)=>`<label><span>${esc(label)}</span><select id="${id}">${Object.entries(items).map(([k,t])=>`<option value="${esc(k)}" ${String(v)===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
 const value=id=>$("#"+id)?.value.trim()||"";
-function newStudy(s={},editing=false){
-  previousStudy=editing?selected.id:null;
+function newStudy(s={},editing=false,resume=null){
+  const parentId=editing?(resume?.parent||selected.id):null;
+  previousStudy=parentId;
+  const draftKey=resume?.key||"form:"+drafts.uid();
+  let signature=resume?.signature;
   switchTo("form",editing?"Nouvelle version de l’expérience":"Nouvelle expérience");
   const formEpoch=epoch;
-  page.innerHTML=`<div class="steps"><span class="current">1. Données</span>${sym("forward")}<span>2. Plan expérimental</span></div>
+  page.innerHTML=`<div class="steps"><span class="current">1. Données</span>${sym("forward")}<span>2. Plan expérimental</span><small role="status" id="formState"></small></div>
   <div id="entry"><div class="panel"><h2>Expérience</h2><div class="grid">
   ${input("project","Projet",s.project||(origin==="home"?filter:""),'list="projectList"')}${input("name","Nom de l’expérience",s.name)}
   ${input("organism","Organisme",s.organism)}
@@ -214,18 +220,21 @@ function newStudy(s={},editing=false){
     $("#checked").innerHTML=""
   }
   showFields();
-  const cached={};
-  let savedQuantifier=s.analysis?.quantifier||"featureCounts";
+  const cached={...resume?.cached};
+  let savedQuantifier=resume?.quantifier||s.analysis?.quantifier||"featureCounts";
   let source=value("source");
   $("#source").onchange=()=>{
     if($("#quantifier"))savedQuantifier=value("quantifier");
     cached[source]=[...$("#inputs").querySelectorAll("input")].map(e=>[e.id,e.value,e.checked]);
     source=value("source");showFields();
     if($("#quantifier")){$("#quantifier").value=savedQuantifier;$("#quantifier").onchange()}
-    for(const [id,v,checked] of cached[source]||[]){$("#"+id).value=v;$("#"+id).checked=checked}
+    for(const [id,v,checked] of cached[source]||[]){
+      const field=document.getElementById(id);
+      if(field){field.value=v;field.checked=checked}
+    }
   };
   $("#inputs").oninput=()=>$("#checked").innerHTML="";
-  const spec=()=>({
+  const spec=(draft=false)=>({
     ...Object.fromEntries(["project","name","organism","source","samples_csv","matrix","bam_dir",
       "fasta","annotation","annotation_version","genome_version","gmt","collection"].map(k=>[k,value(k)])),
     provenance:value("provenance"),analysis:analysisSpec(),
@@ -233,25 +242,63 @@ function newStudy(s={},editing=false){
     batch:!!$("#batch")?.checked,
     contrasts:[...document.querySelectorAll(".contrast")].map(r=>({
       case:r.querySelector(".case").value,control:r.querySelector(".control").value
-    })).filter(c=>c.case||c.control)
+    })).filter(c=>draft||c.case||c.control)
+  });
+  drafts.watch(draftKey);
+  function saveForm(){
+    if(epoch!==formEpoch)return;
+    const plan=!!$("#create"),data=spec(true);
+    if(!plan){
+      // Controls for the second screen have not been mounted yet.
+      for(const key of ["batch","contrasts","gmt","collection"])data[key]=s[key];
+      const analysis={...s.analysis};
+      for(const key of ["quantifier","transcriptome","gene_map"])
+        if($("#"+key))analysis[key]=data.analysis[key];
+      data.analysis=analysis
+    }
+    const fields=Object.fromEntries([...page.querySelectorAll("input[id],select[id]")].map(el=>
+      [el.id,el.type==="checkbox"?el.checked:el.value]));
+    drafts.put(draftKey,{parent:parentId,spec:data,plan,signature,fields,cached,quantifier:savedQuantifier})
+  }
+  function restoreFields(container){
+    if(!resume)return;
+    for(const field of container.querySelectorAll("input[id],select[id]")){
+      const saved=resume.fields?.[field.id];
+      if(saved===undefined||field.disabled)continue;
+      if(field.type==="checkbox")field.checked=saved;
+      else field.value=saved
+    }
+  }
+  restoreFields($("#entry"));
+  for(const area of [$("#entry"),$("#checked")]){
+    area.addEventListener("input",saveForm);
+    area.addEventListener("change",saveForm);
+  }
+  $("#checked").addEventListener("click",e=>{
+    const remove=e.target.closest("[data-remove]");
+    if(remove)remove.closest(".contrast").remove();
+    if(remove||e.target.closest("#addContrast"))saveForm()
   });
   $("#inspect").onclick=async()=>{
     try{
       if(!value("project")||!value("name")||!value("organism")) throw Error("Renseignez le projet, l’expérience et l’organisme.");
       $("#inspect").disabled=true;$("#inspect").textContent="Vérification…";
       $("#entry").inert=true;
-      const parent=editing?"?parent_id="+encodeURIComponent(previousStudy):"";
+      const parent=editing?"?parent_id="+encodeURIComponent(parentId):"";
       const r=await api("/api/inspect"+parent,spec()),groups=[...new Set(r.samples.map(s=>s.group))];
       if(epoch!==formEpoch)return;
+      const changedSinceDraft=signature&&signature!==r.plan_signature;
+      signature=signature||r.plan_signature;
       const blocked=r.warnings.some(w=>/Confusion|un seul réplicat|simples et appariées/.test(w));
       let advice=groups.length<2||blocked?"Privilégiez le contrôle qualité ou l’exploration. Le plan actuel ne permet pas de lancer le modèle différentiel proposé.":"Une comparaison entre groupes est possible sous réserve de réplicats indépendants. Vérifiez le sens du contraste et les lots.";
       if(value("source")==="fastq" && !/\.gtf(\.gz)?$/i.test(value("annotation")))advice="Annotation GFF3 détectée. Sélectionnez le contrôle qualité ou l’alignement. Le comptage attend un GTF.";
       $("#entry").hidden=true;
       $("#back").setAttribute("aria-label","Modifier les données");
       $(".steps").firstElementChild.classList.remove("current");
-      $(".steps").lastElementChild.classList.add("current");
+      $(".steps span:last-of-type").classList.add("current");
       $("#checked").innerHTML=`<div class="panel">
       <h2>${r.samples.length} échantillon${r.samples.length>1?"s":""} · ${groups.length} groupe${groups.length>1?"s":""}</h2>${note(advice)}
+      ${changedSinceDraft?note("Les métadonnées ont changé depuis le brouillon. Revérifiez les échantillons et les contrastes avant de créer la version.","warn"):""}
       ${r.changes.length?`<details class="note warn" open><summary>Changements depuis la version d’origine (${num(r.changes.length)})</summary>
         <ul class="sampleCheck">${r.changes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
       ${r.warnings.map(x=>note(x,"warn")).join("")}
@@ -267,45 +314,66 @@ function newStudy(s={},editing=false){
         $("#contrasts").insertAdjacentHTML("beforeend",`<div class="pair contrast section"><label>Groupe étudié<select class="case">${options(c.case)}</select></label><label>Référence<select class="control">${options(c.control)}</select></label><button class="flat" style="flex:0" data-remove="1" title="Retirer ce contraste">×</button></div>`)
       }
       if(groups.length>1){(s.contrasts?.length?s.contrasts:[{}]).forEach(add);$("#addContrast").onclick=()=>add()}
+      restoreFields($("#checked"));resume=null;
       $("#editInputs").onclick=()=>{
-        s={...s,...spec()};
+        s={...s,...spec(true)};signature=null;
         $("#entry").hidden=false;
         $("#back").setAttribute("aria-label",$("#back").title);$("#checked").innerHTML="";
         $(".steps").firstElementChild.classList.add("current");
-        $(".steps").lastElementChild.classList.remove("current");
-        window.scrollTo(0,0)
+        $(".steps span:last-of-type").classList.remove("current");
+        saveForm();window.scrollTo(0,0)
       };
       $("#create").onclick=async()=>{
         try{let cfg=spec();
           if(cfg.contrasts.some(c=>!c.case||!c.control||c.case===c.control))throw Error("Chaque contraste demande deux groupes différents.");
           $("#create").disabled=true;
+          $("#checked").inert=true;
+          const submitted=drafts.get(draftKey);
           const params=new URLSearchParams({plan_signature:r.plan_signature});
-          if(editing)params.set("parent_id",previousStudy);
+          if(editing)params.set("parent_id",parentId);
           const {id}=await api("/api/studies?"+params,cfg);
+          if(submitted===drafts.get(draftKey)){
+            drafts.put(draftKey,null);drafts.background()
+          }
           if(epoch!==formEpoch)return;
           home=await api("/api/home");
           if(epoch===formEpoch){
             filter="";origin="home";resetLibrary();study(id)
           }
-        }catch(e){toast(e.message);if($("#create"))$("#create").disabled=false}
+        }catch(e){if(epoch===formEpoch){toast(e.message);$("#checked").inert=false;$("#create").disabled=false}}
       };
-      window.scrollTo(0,0)
-    }catch(e){toast(e.message)}finally{if(epoch===formEpoch){$("#entry").inert=false;$("#inspect").disabled=false;$("#inspect").textContent="Vérifier les données"}}
-  }
+      saveForm();window.scrollTo(0,0)
+    }catch(e){if(epoch===formEpoch)toast(e.message)}finally{if(epoch===formEpoch){$("#entry").inert=false;$("#inspect").disabled=false;$("#inspect").textContent="Vérifier les données"}}
+  };
+  if(resume?.plan)$("#inspect").click()
 }
 
-let geneSearch="",fileSearch="";
+let geneSearch="",fileSearch="",resultState;
+function restoreContrast(number){
+  contrast=number;
+  const prior=resultState.genes?.[contrast];
+  geneSearch=prior?.query||"";offset=prior?.offset||0
+}
+function rememberResults(){
+  if(view!=="job"||!job)return;
+  resultState.genes[contrast]={query:geneSearch,offset};
+  Object.assign(resultState,{contrast,fileSearch,tab});
+  drafts.put("result:"+job.id,resultState)
+}
 async function openJob(id,plots=false){
   clearTimeout(timer);
   const current=epoch, data=await api("/api/home");
   if(current!==epoch)return;
   home=data;job=home.jobs.find(j=>j.id===id);selected=byId(job.study_id);contrast=1;offset=0;
-  geneSearch=fileSearch="";
+  resultState=JSON.parse(JSON.stringify(drafts.get("result:"+id)||{genes:{},figures:{}}));
+  restoreContrast(resultState.contrast||1);
+  fileSearch=resultState.fileSearch||"";
   switchTo("job",selected.spec.name);
   renderWorkspaceTabs("results");
   page.setAttribute("role","tabpanel");
   page.setAttribute("aria-labelledby","section-results");
   tab=active(job.status)?"progress":job.status==="completed"?plots?"plots":"summary":"logs";
+  if(!plots&&job.status==="completed"&&resultState.tab)tab=resultState.tab;
   await refresh()
 }
 async function refresh(){
@@ -327,6 +395,7 @@ function renderJob(){
   if(d.files.some(f=>f.name.endsWith(".svg")))tabs.plots="Figures";
   if(stats?.contrasts.length)tabs.genes="Gènes";
   if(d.files.length)tabs.files="Fichiers";tabs.logs="Journal";
+  if(stats?.contrasts.length&&contrast>stats.contrasts.length)restoreContrast(1);
   const keepScroll=window.scrollY,logTop=$("#body pre")?.scrollTop;
   if(!tabs[tab])tab=Object.keys(tabs)[0];
   page.innerHTML=`<div class="row spread context">
@@ -341,7 +410,7 @@ function renderJob(){
     <div class="tabs">${Object.entries(tabs).map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}" class="${v===tab?"selected":""}">${esc(t)}</button>`).join("")}</div>
     ${stats?.contrasts.length&&["summary","genes","plots"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${num(job.options.alpha)}</small></div>`:""}
     <div id="body"></div>`;
-  if($("#contrast"))$("#contrast").onchange=()=>{contrast=+value("contrast");offset=0;geneSearch="";renderJob()};
+  if($("#contrast"))$("#contrast").onchange=()=>{restoreContrast(+value("contrast"));rememberResults();renderJob()};
   if($("#cancel")){
     $("#cancel").disabled=d.state==="cancelling";
     $("#cancel").onclick=async()=>{clearTimeout(timer);$("#cancel").disabled=true;try{await api("/api/jobs/"+job.id+"/cancel",{})}finally{if(view==="job")await refresh()}}
@@ -401,13 +470,14 @@ function renderJob(){
       $("#stringFromGenes").onclick=()=>showResources("string",c.top.map(r=>r.symbol||r.gene_id).join(" "),selected)
     }
     $("#search").value=geneSearch;
-    $("#search").oninput=()=>{geneSearch=$("#search").value;offset=0;loadGenes()};loadGenes()
+    $("#search").oninput=()=>{geneSearch=$("#search").value;offset=0;rememberResults();loadGenes()};loadGenes()
   }
   if(tab==="files"){
     body.innerHTML='<section class="panel"><input id="fileFilter" placeholder="Filtrer par nom ou extension…" aria-label="Filtre de fichiers"><div class="files"></div></section>';
     $("#fileFilter").value=fileSearch;
-    $("#fileFilter").oninput=()=>{
+    $("#fileFilter").oninput=event=>{
       fileSearch=$("#fileFilter").value;
+      if(event)rememberResults();
       let files=d.files.filter(f=>f.name.toLowerCase().includes(value("fileFilter").toLowerCase()));
       $(".files").innerHTML=table(["Fichier","Taille","Exporter"],files.map(f=>tr([esc(f.name),f.size>1048576?(f.size/1048576).toFixed(1)+" Mio":Math.ceil(f.size/1024)+" Kio",dl(f.name)])).join("")||`<tr><td colspan="3" class="quiet">Aucun fichier trouvé.</td></tr>`)
     };$("#fileFilter").oninput()
@@ -421,7 +491,7 @@ async function loadGenes(){
   if(id!==queryId||!$("#geneTable"))return;
   $("#geneTable").innerHTML=`<div class="row spread section"><small>${num(data.total)} résultat${data.total===1?"":"s"} · ${data.total?offset+1:0} à ${offset+data.rows.length}</small><div class="tools"><button id="prev" aria-label="Page précédente" ${offset===0?"disabled":""}>←</button><button id="next" aria-label="Page suivante" ${offset+50>=data.total?"disabled":""}>→</button></div></div>`+
     table(["Gène","Symbole","Biotype","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join(""));
-  $("#prev").onclick=()=>{offset-=50;loadGenes()};$("#next").onclick=()=>{offset+=50;loadGenes()}
+  $("#prev").onclick=()=>{offset-=50;rememberResults();loadGenes()};$("#next").onclick=()=>{offset+=50;rememberResults();loadGenes()}
 }
 document.addEventListener("click",async ev=>{
   let el=ev.target.closest("button,[data-study],[data-job]");if(!el)return;
@@ -445,14 +515,14 @@ document.addEventListener("click",async ev=>{
       if(current===epoch){home=data;study(d.study)}
     }
     if(d.demo)newStudy(await api("/api/demo?public="+(d.demo==="public")+"&extended="+(d.demo==="extended")));
-    if(d.remove)el.closest(".contrast").remove();
     if(d.pick){
+      const pickerEpoch=epoch;
       if(!bridge){toast("Saisissez le chemin absolu dans le champ.");return}
       let p=await bridge.postMessage({action:"pick",folder:d.folder});
-      if(p){$("#"+d.pick).value=p;$("#"+d.pick).dispatchEvent(new Event("input",{bubbles:true}))}
+      if(p&&epoch===pickerEpoch){$("#"+d.pick).value=p;$("#"+d.pick).dispatchEvent(new Event("input",{bubbles:true}))}
     }
     if(d.job)await openJob(d.job,d.plot!==undefined);
-    if(d.tab){tab=d.tab;renderJob();window.scrollTo(0,0);$(`.tabs [data-tab="${tab}"]`)?.focus({preventScroll:true})}
+    if(d.tab){tab=d.tab;rememberResults();renderJob();window.scrollTo(0,0);$(`.tabs [data-tab="${tab}"]`)?.focus({preventScroll:true})}
     if(d.save)await save(d.save)
   }catch(e){toast(e.message||e)}
 });
@@ -469,4 +539,19 @@ document.addEventListener("keydown",ev=>{
   if(ev.key.toLowerCase()==="n"&&view!=="form"){ev.preventDefault();newStudy()}
 });
 window.addEventListener("unhandledrejection",e=>toast(e.reason?.message||"Erreur du service local"));
-window.addEventListener("DOMContentLoaded",()=>library());
+async function openLibrary(){
+  $("#new").disabled=true;
+  $("#help").disabled=true;
+  try{
+    await drafts.load();
+    await library();
+    $("#new").disabled=false;
+    $("#help").disabled=false
+  }catch(e){
+    page.setAttribute("aria-busy","false");
+    page.innerHTML=note("Ouverture de la bibliothèque impossible. "+e.message,"warn")+
+      '<button id="retryLibrary">Réessayer</button>';
+    $("#retryLibrary").onclick=()=>{$("#retryLibrary").disabled=true;openLibrary()}
+  }
+}
+window.addEventListener("DOMContentLoaded",openLibrary);

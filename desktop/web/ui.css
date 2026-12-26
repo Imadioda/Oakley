@@ -535,3 +535,29 @@ body[data-section=pipeline] #toast{bottom:auto;top:calc(var(--bar) + 10px);point
  .stepNav button{padding:4px}
  #start,#verifyPlan{font-size:12px;padding:8px}
 }
+
+/* Local drafts */
+#rail #draftsButton{margin-top:3px}
+#draftsButton .count{margin-left:auto;background:#e6e9fa;color:var(--accent)}
+#resumeDraft{color:var(--accent);border-color:#d6dafa}
+#formState{margin-left:auto;color:var(--green);font-weight:500}
+#formState.unsaved,#editorState.unsaved{color:#a53320}
+#draftDialog{
+ width:min(570px,90vw);border:1px solid var(--line);border-radius:16px;padding:22px;
+ color:var(--ink);box-shadow:0 12px 64px #19243e32;max-height:80vh;overflow:auto
+}
+#draftDialog::backdrop{background:#17244045}
+#draftDialog p{font-size:13px;margin:6px 0 16px}
+.draftItem{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 0;border-top:1px solid var(--line)}
+.draftItem>div:first-child{min-width:0;overflow-wrap:anywhere}
+.draftItem small{display:block;margin-top:3px}
+.draftItem .row{flex:none;gap:6px}
+.draftItem button{padding:7px 10px}
+.draftItem .resume{color:var(--accent);border-color:#d6dafa}
+.draftItem .discard{background:none;border-color:transparent}
+.draftItem .confirmDiscard{background:#ffede7;border-color:transparent}
+@media(max-width:700px){
+ .steps,.draftItem{flex-wrap:wrap}
+ #resumeDraft{padding:7px 9px;max-width:145px;font-size:12px}
+ #formState{margin-left:0}
+}

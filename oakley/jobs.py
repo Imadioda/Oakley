@@ -46,6 +46,8 @@ def init():
             family TEXT NOT NULL, parent_id TEXT REFERENCES studies(id),
             number INTEGER NOT NULL, plan TEXT NOT NULL,
             UNIQUE(family, number));
+        CREATE TABLE IF NOT EXISTS workspace_state(
+            key TEXT PRIMARY KEY, version TEXT NOT NULL, updated REAL NOT NULL, payload TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pipeline_templates(
             id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, created REAL, options TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS pinned_studies(

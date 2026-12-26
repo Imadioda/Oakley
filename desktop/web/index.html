@@ -17,6 +17,7 @@
   <aside id="rail" aria-label="Navigation">
     <div class="workspace">Espace de travail</div>
     <nav id="nav" aria-label="Espace de travail"></nav>
+    <button id="draftsButton" hidden aria-haspopup="dialog"></button>
     <div class="projectLabel">Projets</div>
     <nav id="projects" aria-label="Projets"></nav>
     <div class="railFoot">
@@ -27,14 +28,17 @@
     <header>
       <button id="back" class="flat" hidden></button>
       <div class="heading"><h1 tabindex="-1"></h1><p id="subtitle" hidden></p></div>
+      <button id="resumeDraft" hidden aria-haspopup="dialog"></button>
       <button id="new" class="primary" data-new><span>Nouvelle expérience</span></button>
       <button id="clone" hidden>Créer une version</button>
     </header>
     <div id="workspaceTabs" hidden></div>
     <div id="page" aria-busy="true"><p>Ouverture de la bibliothèque…</p></div>
   </main>
+  <dialog id="draftDialog" aria-labelledby="draftTitle"></dialog>
   <div id="toast" role="alert" hidden></div>
   <script src="/ui.js"></script>
+  <script src="/drafts.js"></script>
   <script src="/advanced.js"></script>
   <script src="/library.js"></script>
   <script src="/workspace.js"></script>

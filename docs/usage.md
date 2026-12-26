@@ -22,7 +22,20 @@ Use the sidebar button or Command + backslash to hide the project list. In a nar
 | Pipeline | Choose the final stage, then select steps on the canvas or use the arrows at the bottom. The side panel shows inputs, outputs and applicable run settings. The steps describe the configured analysis and may share inputs. |
 | Résultats | Open an execution to review its summary, figures, genes, files or log. Available sections depend on the execution. |
 
-Switching between these tabs keeps the current settings until you leave the experiment or open a run. Only **Lancer l’analyse** submits a job. Use **Créer une version** to revise an experimental design or revalidate a V2 archive. Earlier results stay attached to their original version.
+Oakley restores your last pipeline edits when you reopen that experiment version. Only **Lancer l’analyse** submits a job. Use **Créer une version** to revise an experimental design or revalidate a V2 archive. Earlier results stay attached to their original version.
+
+## Local drafts
+
+Start typing in a new experiment or revision. Once **Brouillon enregistré** appears, you can quit and resume from **Brouillons** in the sidebar or **Reprendre un brouillon** on the home screen.
+
+- **Experiment forms** retain incomplete fields and file paths. Resuming the second screen rechecks the inputs. If the sample plan has changed, review the groups and comparisons again. Creating the experiment or revision clears its draft.
+- **Pipeline edits** reopen automatically for the same version. The editor remembers stage order, selection and settings. A successful submission clears the submitted draft. Opening a draft never submits a job.
+- **Supprimer** asks for confirmation. It discards only the selected draft. Source files, validated experiments, templates and previous results stay in place.
+- **View preferences** are separate. Searches and filters are saved per library, project or history view. Each run keeps its last results tab, file search, plot controls and gene search page for each contrast.
+
+Oakley saves about half a second after the last edit and flushes pending writes on navigation and normal desktop quit. A crash or forced quit can lose recent edits. If saving fails, keep the app open and use **Brouillons → Réessayer**. If another window changed the same draft, copy your edits before reopening.
+
+Drafts and searches can contain sensitive names and local paths. They live in the `workspace_state` table in `.oakley/library/history.sqlite` by default. Keep the library private and back up the original data separately. Drafts do not copy input files.
 
 ## Visual pipeline editor
 
@@ -31,7 +44,7 @@ Open **Pipeline** on a versioned experiment. In **Exemples → Plan factoriel**,
 1. Choose **Étape finale** or **Ajouter**. The editor includes required upstream stages. The input type, reference and downstream dependencies constrain the available tools.
 2. Select a step to edit its settings. Use **Retirer** on optional steps, or shorten the pipeline to remove a required downstream stage. **Plan expérimental** keeps the original design. Per-run overrides are recorded with the job.
 3. Choose **Vérifier le plan**. Oakley checks the route, saved sample assignments and required module inputs. File contents, model rank, available resources and tool execution can still lead to warnings or errors during the run.
-4. Open **Modèles**, enter a unique name and save. To reuse a template, open a compatible experiment and select the saved model there. Templates store named operations and settings locally in SQLite. They take paths, contrasts and covariates from the destination experiment. Switching experiments discards unsaved edits.
+4. Open **Modèles**, enter a unique name and save. To reuse a template, open a compatible experiment and select the saved model there. Templates store named operations and settings locally in SQLite. They take paths, contrasts and covariates from the destination experiment.
 5. Choose **Lancer l’analyse** to submit. Oakley rechecks the plan and stores its effective settings in the job and report. Nextflow handles scheduling and may run independent preprocessing tasks in parallel. Within its R task the selected order controls exploration, coexpression and the differential expression block. Enrichment and exon tests stay inside that block and can swap order per contrast.
 
 Only the built-in modules are available. For a different input, reference, collection, comparison or covariate, create a version and validate it first. Previous results remain accessible.

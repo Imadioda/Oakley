@@ -2,7 +2,7 @@
 
 **Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a raw gene count matrix. Build a full analysis or stop at a selected stage. A local Nextflow runner executes the workflow in the background while you inspect results, review logs or prepare another experiment.
 
-**V3.4 development version** · Branch `feature/oakley-v3` · [Published v2 source](https://github.com/Imadioda/Oakley/tree/v2)
+**Oakley v3.5** · [Local drafts](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
 
 [Build and run](#build-and-run) · [Try the editor](#try-the-editor) · [Run a complete analysis](#try-a-complete-analysis) · [Limitations](#current-limitations) · [Changelog](CHANGELOG.md)
 
@@ -14,6 +14,7 @@
 
 | Version | Changes |
 | --- | --- |
+| [3.5](https://github.com/Imadioda/Oakley/tree/v3.5) | [Local drafts](docs/usage.md#local-drafts). Resume unfinished forms and pipelines, and keep library filters, gene searches and plot settings across restarts. |
 | 3.4 | [Visual pipeline editor](docs/usage.md#visual-pipeline-editor). Add or remove optional stages, reorder independent analyses, check compatibility and save reusable templates. |
 | 3.3 | [Experiment library](docs/usage.md#experiment-library). Group revisions, pin experiments, search previous names, filter runs and follow active jobs from the home screen. |
 | 3.2 | [Desktop workspace](docs/usage.md#desktop-workspace). Navigate between data, experimental design, pipeline settings and results in four tabs. |
@@ -94,7 +95,7 @@ The tested environment is an Intel Mac running macOS Monterey 12.7.6 with 8 GiB 
 3. Clone the repository and run the setup scripts from its root. Initial setup requires an internet connection.
 
 ```bash
-git clone --branch feature/oakley-v3 https://github.com/Imadioda/Oakley.git
+git clone --branch main https://github.com/Imadioda/Oakley.git
 cd Oakley
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
@@ -109,12 +110,12 @@ The scripts prepare the Python environment, verify the pinned Nextflow download,
 
 ### Upgrading an existing checkout
 
-Finish active jobs, close Oakley and back up `.oakley/library/` and your input files. Keep the existing project directory so that local file references remain valid. From a clean checkout, switch to the development branch and refresh the setup.
+Finish active jobs, close Oakley and back up `.oakley/library/` and your input files. Keep the existing project directory so that local file references remain valid. From a clean checkout, switch to the main branch and refresh the setup.
 
 ```bash
 git fetch origin
-git switch feature/oakley-v3
-git pull --ff-only origin feature/oakley-v3
+git switch main
+git pull --ff-only origin main
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
 LC_ALL=en_US.UTF-8 Rscript --vanilla scripts/setup_stats.R
@@ -148,7 +149,7 @@ For a public dataset, run the following command and reopen **Exemples**. **Matri
 
 ## Current limitations
 
-- **Built-in stages only.** The editor supports Oakley modules. It cannot import arbitrary Nextflow scripts. Required steps stay in dependency order. Save a template before leaving an experiment to keep unsubmitted changes.
+- **Built-in stages only.** The editor supports Oakley modules. It cannot import arbitrary Nextflow scripts. Required steps stay in dependency order. Drafts belong to one experiment version. Save a template to reuse settings across experiments.
 - **Validation has limits.** Oakley checks the metadata CSV against the saved plan. This check does not cover the contents of every FASTQ or count matrix. Some issues, including model rank and resource limits, can surface during execution.
 - **Review the outputs.** Inspect FastQC warnings and the MultiQC report even when a run completes. Large volcano plots may sample points outside the significance threshold. Use the numbered `analysis/DEG-*.tsv` tables for full gene lists.
 - **External services.** Resource downloads and STRING queries require a network connection. Check the organism and gene identifiers before consenting to a STRING query.

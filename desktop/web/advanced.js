@@ -246,10 +246,20 @@ function interactivePlot(el,svg){
       m.style.display=only?.checked&&color==="#a5b5c4"?"none":""
     })
   };
+  const key=el.dataset.figure,saved=resultState.figures[key];
+  if(saved){
+    slider.value=saved.zoom;palette.value=saved.palette;
+    if(only)only.checked=saved.only
+  }
+  function rememberPlot(){
+    resultState.figures[key]={zoom:slider.value,palette:palette.value,only:!!only?.checked};
+    rememberResults()
+  }
   apply();
-  palette.onchange=apply;if(only)only.onchange=apply;
-  slider.oninput=()=>{svg.style.maxWidth="none";svg.style.width=slider.value+"%"};
-  tools.querySelector("button").onclick=()=>{slider.value=100;palette.selectedIndex=0;if(only)only.checked=false;apply()};
+  palette.onchange=()=>{apply();rememberPlot()};
+  if(only)only.onchange=palette.onchange;
+  slider.oninput=()=>{svg.style.maxWidth="none";svg.style.width=slider.value+"%";rememberPlot()};
+  tools.querySelector("button").onclick=()=>{slider.value=100;palette.selectedIndex=0;if(only)only.checked=false;apply();rememberPlot()};
   svg.onmouseover=event=>{
     const title=event.target.querySelector("title")?.textContent;
     if(title)tools.querySelector("output").textContent=title

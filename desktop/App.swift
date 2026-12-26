@@ -1,7 +1,7 @@
 import AppKit
 import WebKit
 
-final class Oakley: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     let root = Bundle.main.bundleURL.deletingLastPathComponent()
     let token = UUID().uuidString + UUID().uuidString
     let backend = Process()
@@ -10,6 +10,7 @@ final class Oakley: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScr
     var window: NSWindow!
     var web: WKWebView!
     var closing = false
+    var saving = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let config = WKWebViewConfiguration()
@@ -24,6 +25,7 @@ final class Oakley: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScr
         window.minSize=NSSize(width:880,height:590)
         window.isReleasedWhenClosed=false
         window.contentView=web
+        window.delegate=self
         window.center()
         if !CommandLine.arguments.contains("--smoke") {
             window.makeKeyAndOrderFront(nil)
@@ -141,7 +143,35 @@ final class Oakley: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScr
         } else {replyHandler(nil,"Commande inconnue")}
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {true}
+    func windowShouldClose(_ sender:NSWindow)->Bool {
+        NSApp.terminate(nil)
+        return false
+    }
+
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        if closing || port == 0 || !backend.isRunning { return .terminateNow }
+        if saving { return .terminateLater }
+        saving = true
+        // Keep the API alive while WebKit commits its debounced edits.
+        web.callAsyncJavaScript("""
+            if (window.flushOakley) await window.flushOakley()
+            return true
+            """, arguments: [:], in: nil, in: .page) { result in
+            var quit = true
+            if case .failure(_) = result {
+                let alert = NSAlert()
+                alert.messageText = "Sauvegarde locale incomplète"
+                alert.informativeText = "Les dernières modifications risquent d’être perdues. Restez dans Oakley pour réessayer."
+                alert.addButton(withTitle: "Rester dans Oakley")
+                alert.addButton(withTitle: "Quitter quand même")
+                quit = alert.runModal() == .alertSecondButtonReturn
+            }
+            self.saving = false
+            self.closing = quit
+            sender.reply(toApplicationShouldTerminate: quit)
+        }
+        return .terminateLater
+    }
     func applicationWillTerminate(_ note: Notification) {
         closing=true
         if backend.isRunning {backend.terminate()}

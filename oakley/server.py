@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import Body, FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import jobs, plans, report, resources
+from . import jobs, plans, report, resources, workspace as local_state
 from .bulk import Study, Options
 from .demos import demo
 from .workflow import ROOT
@@ -25,7 +25,7 @@ app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -59,6 +59,21 @@ def javascript():
 @app.get("/advanced.js")
 def advanced():
     return FileResponse(WEB/"advanced.js",media_type="application/javascript")
+
+
+@app.get("/drafts.js")
+def drafts_script():
+    return FileResponse(WEB/"drafts.js", media_type="application/javascript")
+
+
+@app.get("/api/workspace")
+def workspace_state():
+    return local_state.load()
+
+
+@app.post("/api/workspace")
+def update_workspace(change: local_state.Change):
+    return local_state.save(change)
 
 
 @app.get("/editor.js")

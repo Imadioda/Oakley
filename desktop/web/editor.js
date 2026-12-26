@@ -174,11 +174,34 @@ function mountPipeline(item,options){
   inspector(!compact.matches);
   if(archived)return;
 
-  const state=$("#editorState");
-  function markDraft(){
-    state.textContent="Modifications locales";
-    state.title="Enregistrez un modèle pour réutiliser ces réglages."
+  const state=$("#editorState"),draftKey="pipeline:"+item.id;
+  const draft=drafts.get(draftKey);
+  const controls=[...root.querySelectorAll("input[id],select[id]")];
+  if(draft){
+    for(const input of controls){
+      const v=draft.fields[input.id];
+      if(v===undefined)continue;
+      if(input.type==="checkbox")input.checked=v;
+      else if(input.tagName!=="SELECT"||[...input.options].some(o=>o.value===v))input.value=v
+    }
+    enabled=new Set(draft.enabled);
+    order=groups.map((group,i)=>group.slice().sort((a,b)=>draft.order[i].indexOf(a)-draft.order[i].indexOf(b)));
+    update(draft.current);
+    inspector(draft.inspector)
   }
+  drafts.watch(draftKey);
+  function markDraft(){
+    if(!root.isConnected)return;
+    const fields=Object.fromEntries(controls.map(el=>[el.id,el.type==="checkbox"?el.checked:el.value]));
+    drafts.put(draftKey,{fields,order,enabled:[...enabled],current,inspector:!$("#inspector").hidden})
+  }
+  function keepSelection(){
+    if(drafts.get(draftKey))markDraft()
+  }
+  root.addEventListener("click",e=>{
+    if(e.target.closest("[data-step],#prevStep,#nextStep,#toggleInspector,#closeInspector"))keepSelection()
+  });
+  root.addEventListener("change",e=>{if(controls.includes(e.target))markDraft()});
   root.oninput=e=>{if(!dialog.contains(e.target)){changed();markDraft()}};
   $("#mode").onchange=()=>update();
   for(const id of ["fastp","runMethod","runQuant","runGsea","runPdf"])
@@ -189,7 +212,7 @@ function mountPipeline(item,options){
     const group=order.find(g=>g.includes(from)),target=group.indexOf(to);
     group.splice(group.indexOf(from),1);
     group.splice(target,0,from);
-    markDraft();update(from);inspector(true)
+    update(from);inspector(true);markDraft()
   }
   canvas.ondragstart=e=>{
     const button=e.target.closest('[draggable="true"]');
@@ -226,10 +249,10 @@ function mountPipeline(item,options){
     if(next){
       popup("Modifier le parcours",`<p>${esc(label)} et terminer par « ${modes[next]} » ? Les résultats précédents seront conservés.</p>
         <button id="confirmRemove" class="primary">Confirmer</button>`);
-      $("#confirmRemove").onclick=()=>{dialog.close();markDraft();$("#mode").value=next;update()}
+      $("#confirmRemove").onclick=()=>{dialog.close();$("#mode").value=next;update();markDraft()}
     }else{
-      markDraft();enabled.delete(current);
-      update()
+      enabled.delete(current);
+      update();markDraft()
     }
   };
 
@@ -269,7 +292,7 @@ function mountPipeline(item,options){
       else if(id==="explore"&&has("de"))enabled.add("explore");
       else if(allowed[id])$("#mode").value=id;
       else enabled.add(id);
-      dialog.close();markDraft();update(id==="clean"?"qc":id);inspector(true)
+      dialog.close();update(id==="clean"?"qc":id);inspector(true);markDraft()
     }
   };
 
@@ -296,14 +319,21 @@ function mountPipeline(item,options){
   }
   const url=`/api/studies/${item.id}/`;
   async function submit(button,action){
-    const stamp=revision;
+    const stamp=revision,submittedDraft=drafts.get(draftKey);
     button.disabled=true;
     $("#launchIssue").replaceChildren();
     try{
       const data=payload();
       const result=await api(url+action,data);
+      if(action==="launch"&&submittedDraft&&submittedDraft===drafts.get(draftKey)){
+        drafts.put(draftKey,null);drafts.background()
+      }
       if(!root.isConnected)return;
-      if(action==="launch"){await openJob(result.id);return}
+      if(action==="launch"){
+        if(stamp===revision)await openJob(result.id);
+        else toast("Calcul lancé. Les modifications suivantes restent dans le brouillon.");
+        return
+      }
       if(stamp!==revision)return;
       $("#launchIssue").innerHTML=note(result.warnings.length?result.warnings.join(" "):
         "Plan compatible avec les métadonnées enregistrées. Les contrôles des fichiers et du modèle se poursuivront à l’exécution.",
@@ -326,7 +356,7 @@ function mountPipeline(item,options){
       if(dialog.open&&list.isConnected)$("#dialogError").innerHTML=note(message,"warn");
       else if(root.isConnected)$("#launchIssue").innerHTML=note(message,"warn")
     };
-    $("#resetModel").onclick=()=>{dialog.close();restore(options);state.textContent="Exécution locale · Nextflow";state.title=""};
+    $("#resetModel").onclick=()=>{dialog.close();restore(options);drafts.put(draftKey,null);state.textContent="Exécution locale · Nextflow";state.title=""};
     form.onsubmit=async e=>{
       e.preventDefault();
       const button=form.querySelector("button");
@@ -355,7 +385,7 @@ function mountPipeline(item,options){
         try{
           const checked=await api(url+"check",model.options);
           if(!dialog.open||!list.isConnected)return;
-          dialog.close();restore(model.options);state.textContent="Modèle appliqué";state.title=model.name;inspector(true);
+          dialog.close();restore(model.options);inspector(true);markDraft();
           if(checked.warnings.length)$("#launchIssue").innerHTML=note(checked.warnings.join(" "),"warn");
           toast("Modèle appliqué · "+model.name)
         }catch(e){error(e.message)}

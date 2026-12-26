@@ -1,6 +1,13 @@
 # Oakley changelog
 
-## v3.4 · Development branch
+## [v3.5](https://github.com/Imadioda/Oakley/tree/v3.5) · Local drafts
+
+- Resume unfinished experiment forms from **Brouillons**. Oakley rechecks inputs before showing a saved experimental plan.
+- Restore unsent pipeline edits per experiment version. Closing the desktop app waits for pending saves and warns if a save fails.
+- Remember library and history filters, result tabs, gene searches and pages per contrast, file searches and plot preferences.
+- Keep drafts separate from validated sample plans and runs. See the [local storage and recovery guide](docs/usage.md#local-drafts).
+
+## v3.4 · Visual pipeline editor
 
 - Edit built-in pipelines visually. Reorder independent statistical blocks by dragging or using the side panel, adjust methods and thresholds, and validate the plan before launch.
 - Save templates locally and apply them to compatible experiments. Each run records the selected order and settings.

@@ -99,6 +99,13 @@ function historyRows(query){
   return jobs.length||!home.jobs.length?`<div class="panel">${jobTable(jobs)}</div>`:""
 }
 
+function libraryKey(historyView,project){
+  return "library:"+(historyView?"history":project?"project:"+encodeURIComponent(project):"home")
+}
+function rememberLibrary(){
+  const key=libraryKey(view==="history",filter);
+  drafts.put(key,{searchText,stateFilter,libraryOrder,pinsOnly,expanded:[...expandedFamilies]})
+}
 function drawList(){
   const q=fold(searchText.trim()),historyView=view==="history";
   const list=$("#studyList");
@@ -119,7 +126,7 @@ function drawList(){
     searchText=stateFilter="";pinsOnly=false;
     $("#query").value=$("#stateFilter").value="";
     $("#pinsOnly")?.setAttribute("aria-pressed","false");
-    drawList();$("#query").focus()
+    rememberLibrary();drawList();$("#query").focus()
   }
 }
 
@@ -166,7 +173,15 @@ async function library(historyView=false,project="",restore=false){
   const data=await api("/api/home");
   if(version!==epoch)return;
   home=data;
-  if(!restore)resetLibrary();
+  const prior=drafts.get(libraryKey(historyView,project));
+  if(!restore||prior){
+    resetLibrary();
+    if(prior){
+      searchText=prior.searchText;stateFilter=prior.stateFilter;
+      libraryOrder=prior.libraryOrder;pinsOnly=prior.pinsOnly;
+      for(const id of prior.expanded)expandedFamilies.add(id)
+    }
+  }
   filter=project;origin=historyView?"history":"home";
   switchTo(origin,project||labels[origin]);
   if(!historyView&&!home.studies.length){
@@ -175,12 +190,12 @@ async function library(historyView=false,project="",restore=false){
   }
   page.innerHTML=(historyView?"":'<div id="dashboard"></div>')+listTools(historyView)+
     `<section id="studyList" aria-label="${historyView?"Exécutions":"Expériences"}"></section>`;
-  $("#query").oninput=e=>{searchText=e.target.value;drawList()};
-  $("#stateFilter").onchange=e=>{stateFilter=e.target.value;drawList()};
-  $("#libraryOrder").onchange=e=>{libraryOrder=e.target.value;drawList()};
+  $("#query").oninput=e=>{searchText=e.target.value;rememberLibrary();drawList()};
+  $("#stateFilter").onchange=e=>{stateFilter=e.target.value;rememberLibrary();drawList()};
+  $("#libraryOrder").onchange=e=>{libraryOrder=e.target.value;rememberLibrary();drawList()};
   if(historyView)$("#refreshList").onclick=()=>library(true,"",true);
   else $("#pinsOnly").onclick=()=>{
-    pinsOnly=!pinsOnly;
+    pinsOnly=!pinsOnly;rememberLibrary();
     $("#pinsOnly").setAttribute("aria-pressed",String(pinsOnly));
     drawList()
   };
@@ -192,6 +207,7 @@ async function library(historyView=false,project="",restore=false){
     const open=!expandedFamilies.has(family);
     if(open)expandedFamilies.add(family);
     else expandedFamilies.delete(family);
+    rememberLibrary();
     button.setAttribute("aria-expanded",String(open));
     button.title=open?"Masquer les versions précédentes":"Afficher les versions précédentes";
     document.getElementById("versions-"+family).hidden=!open
