@@ -11,7 +11,10 @@ function mountPipeline(item,options){
   const methods={DESeq2:"DESeq2",edgeR:"edgeR","limma-voom":"limma-voom"};
   const quantifiers={featureCounts:"STAR + featureCounts",Salmon:"Salmon + tximport"};
   if(!base.transcriptome)delete quantifiers.Salmon;
-  root.innerHTML=`<div class="pipelineLayout">
+  root.innerHTML=`${archived?"":`<div id="pipelineDrop" class="planDrop">
+    <span>${sym("layers")} Déposez un pipeline JSON ici</span>
+    <button type="button" id="importPipeline">Importer JSON</button>
+    <small role="status"></small></div>`}<div class="pipelineLayout">
     <div class="flowCanvas">
       <div class="flowToolbar">${select("mode","Étape finale",allowed,options.mode)}
         ${archived?"":`<button id="addStep">${sym("plus")}Ajouter</button>
@@ -65,7 +68,10 @@ function mountPipeline(item,options){
   const has=id=>steps.some(x=>x.id===id);
   const mode=()=>value("mode");
   const salmon=()=>raw&&value("runQuant")==="Salmon"&&!["align","qc"].includes(mode());
-  const changed=()=>{revision++;$("#launchIssue").replaceChildren()};
+  const changed=()=>{
+    revision++;$("#launchIssue").replaceChildren();
+    $("#pipelineDrop [role=status]")?.replaceChildren()
+  };
   function restore(settings){
     const p=settings.pipeline,ids=p?.steps||[];
     $("#mode").value=allowed[settings.mode]?settings.mode:Object.keys(allowed)[0];
@@ -202,7 +208,7 @@ function mountPipeline(item,options){
     if(e.target.closest("[data-step],#prevStep,#nextStep,#toggleInspector,#closeInspector"))keepSelection()
   });
   root.addEventListener("change",e=>{if(controls.includes(e.target))markDraft()});
-  root.oninput=e=>{if(!dialog.contains(e.target)){changed();markDraft()}};
+  root.oninput=e=>{if(e.target.type!=="file"&&!dialog.contains(e.target)){changed();markDraft()}};
   $("#mode").onchange=()=>update();
   for(const id of ["fastp","runMethod","runQuant","runGsea","runPdf"])
     $("#"+id).onchange=()=>update(current);
@@ -318,13 +324,24 @@ function mountPipeline(item,options){
     return config
   }
   const url=`/api/studies/${item.id}/`;
+  let diskOverride;
   async function submit(button,action){
     const stamp=revision,submittedDraft=drafts.get(draftKey);
     button.disabled=true;
+    const label=button.innerHTML;
+    button.textContent="Vérification…";
     $("#launchIssue").replaceChildren();
     try{
       const data=payload();
-      const result=await api(url+action,data);
+      const budget=await api(url+"space",data);
+      if(!root.isConnected||stamp!==revision)return;
+      if(action==="launch"&&budget.free<budget.estimate&&diskOverride!==stamp){
+        diskOverride=stamp;
+        throw Error(studio.space(budget)+" · Estimation indicative dépassée. Réduisez le plan ou cliquez à nouveau sur Lancer si vous avez vérifié l’espace nécessaire.")
+      }
+      diskOverride=undefined;
+      if(action==="launch")button.textContent="Envoi…";
+      const result=action==="launch"?await api(url+action,data):budget;
       if(action==="launch")monitor.track(result.id);
       if(action==="launch"&&submittedDraft&&submittedDraft===drafts.get(draftKey)){
         drafts.put(draftKey,null);drafts.background()
@@ -336,22 +353,30 @@ function mountPipeline(item,options){
         return
       }
       if(stamp!==revision)return;
-      $("#launchIssue").innerHTML=note(result.warnings.length?result.warnings.join(" "):
-        "Plan compatible avec les métadonnées enregistrées. Les contrôles des fichiers et du modèle se poursuivront à l’exécution.",
+      $("#launchIssue").innerHTML=note(studio.space(budget)+" · "+(result.warnings.length?result.warnings.join(" "):
+        "Plan compatible avec les métadonnées enregistrées. Les contrôles des fichiers et du modèle se poursuivront à l’exécution."),
         result.warnings.length?"warn":"planOk")
     }catch(e){
       if(root.isConnected&&stamp===revision)$("#launchIssue").innerHTML=note(e.message,"warn")
-    }finally{button.disabled=false}
+    }finally{button.disabled=false;button.innerHTML=label}
   }
   $("#verifyPlan").onclick=e=>submit(e.currentTarget,"check");
   $("#start").onclick=e=>submit(e.currentTarget,"launch");
 
+  const connectModels=studio.models(url,payload,settings=>{restore(settings);inspector(true);markDraft()});
   $("#templates").onclick=async()=>{
     popup("Modèles de pipeline",`<p>Le modèle conserve les étapes et leurs réglages. Les données, les groupes et les contrastes restent ceux de l’expérience ouverte.</p>
       <form id="saveModel" class="row"><input aria-label="Nom du modèle" id="modelName" required maxlength="80" placeholder="Nom du modèle">
       <button class="primary">Enregistrer</button></form>
+      <div id="modelDrop" class="planDrop">
+        <span>Déposez un fichier .json ici</span>
+        <button type="button" id="importPlan">Importer JSON</button>
+        <small role="status"></small>
+      </div>
+      <button id="exportPlan" class="flat">${download} Exporter JSON</button>
       <h3>Mes modèles</h3><div id="modelList" class="catalog">Chargement…</div>
       <button id="resetModel" class="flat">${sym("reload")} Revenir au pipeline initial</button>`);
+    connectModels();
     const list=$("#modelList"),form=$("#saveModel");
     const error=message=>{
       if(dialog.open&&list.isConnected)$("#dialogError").innerHTML=note(message,"warn");

@@ -4,7 +4,9 @@ let catalog={items:[],libraries:[],species:{}};
 const kinds={geo:"GEO",reads:"SRA / ENA",reference:"Ensembl",pathways:"GO et voies",string:"STRING"};
 const listOf=v=>v.trim().split(/[,\s]+/).filter(Boolean);
 const asItems=values=>Object.fromEntries(values.map(v=>[v,v.replaceAll("_"," ")]));
-function resourceForm(kind,study=null){
+// Retain draft fields in memory for this Resources visit. Consent is never restored.
+function resourceForm(kind,study=null,fields={}){
+  if(kind!=="string")study=null;
   const node=$("#resourceForm");
   node.innerHTML={
     geo:`<h2>Matrice publique GEO</h2><p>Table de comptages entiers fournie en supplément d’une série. Confirmez sa provenance avant l’analyse.</p>
@@ -22,11 +24,28 @@ function resourceForm(kind,study=null){
          ${study?note("Organisme de l’expérience · "+study.spec.organism+(study.taxon?"":" · Taxon inconnu, précisez-le avant envoi."),study.taxon?"":"warn"):""}
          <div class="grid">${input("species","Identifiant taxonomique NCBI",study?.taxon||"", 'type="number" min="1" '+(study?.taxon?"readonly":""))}
          ${input("score","Score minimal de 0 à 1 000",700,'type="number" min="0" max="1000"')}</div>
+         <small id="stringCount" role="status"></small><div id="stringPreview" role="region" aria-label="Liste avant envoi" tabindex="0" class="break"></div>
          ${check("consent","J’autorise l’envoi de ces identifiants à STRING.",false)}`
   }[kind]+`<div class="row spread footer"><small>${num(home.free)} Gio disponibles sur ce Mac</small><button class="primary" id="retrieve">${kind==="string"?"Interroger STRING":"Télécharger"}</button></div>`;
   document.querySelectorAll("[data-kind]").forEach(el=>el.classList.toggle("selected",el.dataset.kind===kind));
+  for(const field of node.querySelectorAll("input,select")){
+    if(field.id==="consent"||field.readOnly||!Object.hasOwn(fields,field.id))continue;
+    if(field.type==="checkbox")field.checked=fields[field.id];
+    else field.value=fields[field.id]
+  }
+  const button=$("#retrieve"),consent=$("#consent");
+  let pending=false;
   if(kind==="string"){
-    const ready=()=>$("#retrieve").disabled=!$("#consent").checked||!(+value("species")>0);
+    const ready=()=>{
+      if(!consent.isConnected)return;
+      const ids=[...new Set(listOf(value("accession")))];
+      const valid=ids.length>=2&&ids.length<=100&&ids.every(id=>/^[\p{L}\p{N}_.-]{1,80}$/u.test(id));
+      $("#stringCount").textContent=ids.length+" identifiant"+(ids.length===1?"":"s")+" distinct"+(ids.length===1?"":"s")+
+        (valid?" · vérifiez la liste avant envoi":" · 2 à 100 requis, lettres, chiffres, point, tiret ou _");
+      $("#stringPreview").textContent=ids.length<=100?ids.join(" · "):"";
+      consent.disabled=pending||!valid||!(+value("species")>0)||!$("#species").checkValidity()||!value("score")||!$("#score").checkValidity();
+      button.disabled=consent.disabled||!consent.checked
+    };
     $("#consent").onchange=ready;
     for(const id of ["species","accession","score"])$("#"+id).oninput=()=>{
       $("#consent").checked=false;
@@ -35,16 +54,21 @@ function resourceForm(kind,study=null){
     ready()
   }
   $("#retrieve").onclick=async ev=>{
-    const button=ev.currentTarget;
-    button.disabled=true;
+    pending=true;button.disabled=true;
     try{
       const payload={kind,accession:value("accession")};
       if(kind==="geo")payload.filename=value("filename");
       if(kind==="reference")Object.assign(payload,{release:+value("release"),cdna:$("#cdna").checked,annotation_only:$("#annotationOnly").checked});
       if(kind==="string")Object.assign(payload,{organism:study?.spec.organism||"",species:+value("species"),score:+value("score"),consent:$("#consent").checked});
+      if(consent){consent.checked=false;consent.onchange()}
       await api("/api/resources",payload);
       if(view==="resources")await updateCatalog();
-    }finally{button.disabled=false}
+    }catch(error){
+      if(button.isConnected)toast(error.message)
+    }finally{
+      pending=false;
+      if(consent)consent.onchange();else button.disabled=false
+    }
   }
 }
 function resourceTitle(item){
@@ -78,14 +102,22 @@ async function showResources(kind="geo",genes="",study=null){
     <section class="panel"><h2>Bibliothèque locale</h2><div id="downloads"></div></section></div>`;
   await updateCatalog();
   if(view!=="resources")return;
-  resourceForm(kind,study);
-  if(genes)$("#accession").value=genes;
+  const drafts=new Map();
+  if(genes)drafts.set(kind,{accession:genes});
+  resourceForm(kind,study,drafts.get(kind));
   page.onclick=ev=>{
     if(view!=="resources")return;
     const d=ev.target.closest("button")?.dataset;
     if(!d)return;
     if(d.stop)api("/api/resources/"+d.stop+"/cancel",{}).then(()=>toast("Annulation demandée."));
-    if(d.kind){resourceForm(d.kind);$("#resourceDetail").innerHTML=""}
+    if(d.kind&&d.kind!==kind){
+      const fields={};
+      for(const field of document.querySelectorAll("#resourceForm input,#resourceForm select")){
+        if(field.id!=="consent")fields[field.id]=field.type==="checkbox"?field.checked:field.value
+      }
+      drafts.set(kind,fields);kind=d.kind;
+      resourceForm(kind,study,drafts.get(kind));$("#resourceDetail").innerHTML=""
+    }
     if(d.sheet||d.network){
       const item=catalog.items.find(i=>i.id===(d.sheet||d.network));
       if(d.sheet)editSheet(item);else showNetwork(item);
@@ -153,7 +185,7 @@ function advancedInputs(s,src){
   return `<div class="wide" id="cachedRef"></div>${src==="matrix"?
       pick("gene_map","Annotation facultative · GTF ou TSV gene_id, symbol",a.gene_map):
       `${select("quantifier","Quantification",{featureCounts:"STAR + featureCounts",Salmon:"Salmon + tximport"},a.quantifier)}
-        <div class="wide" id="cdnaBox" ${a.quantifier==="Salmon"?"":"hidden"}>${pick("transcriptome","Transcrits FASTA compatibles avec le GTF",a.transcriptome)}</div>`}`
+        <div class="wide" id="cdnaBox">${pick("transcriptome","Transcrits FASTA compatibles avec le GTF · requis uniquement pour Salmon",a.transcriptome)}</div>`}`
 }
 function analysisForm(s,count){
   const a=s.analysis||{};
@@ -188,7 +220,7 @@ function analysisForm(s,count){
 function analysisSpec(){
   const checked=id=>!!$("#"+id)?.checked;
   return {method:value("method")||"DESeq2",quantifier:value("quantifier")||"featureCounts",
-    transcriptome:value("quantifier")==="Salmon"?value("transcriptome"):"",
+    transcriptome:value("transcriptome"),
     gene_map:value("gene_map"),pdf:$("#pdf")?.checked??true,
     factors:listOf(value("factors")),numeric:listOf(value("numeric")),interaction:value("interaction"),level:value("level"),
     wgcna:checked("wgcna"),power:+value("power")||6,splicing:checked("splicing"),exon_table:value("exon_table"),

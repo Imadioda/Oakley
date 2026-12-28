@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .extensions import digest
 
-CHANGED = ("Les métadonnées ont changé depuis la vérification. "
+CHANGED = ("Les métadonnées ou les comptages ont changé depuis la vérification. "
            "Vérifiez à nouveau les échantillons et enregistrez une nouvelle version.")
 
 
@@ -37,6 +37,14 @@ def signature(plan):
     return hashlib.sha256(data.encode("utf-8")).hexdigest()
 
 
+def matrix_hash(revision):
+    expected = revision["plan"].get("matrix_sha256")
+    if not expected:
+        raise ValueError("Cette ancienne version ne contient pas l’empreinte des comptages. "
+                         "Créez une nouvelle version pour relancer. Les résultats existants restent accessibles.")
+    return expected
+
+
 def verify(study, revision, manifest=None):
     if fingerprint(study) != revision["plan"]["source"]:
         raise ValueError(CHANGED)
@@ -51,6 +59,8 @@ def changes(previous, current):
     old = {s["sample_id"]: s for s in previous["samples"]}
     new = {s["sample_id"]: s for s in current["samples"]}
     result = []
+    if current.get("matrix_sha256") != previous.get("matrix_sha256"):
+        result.append("Comptages modifiés" if previous.get("matrix_sha256") else "Empreinte de la matrice ajoutée")
     for key in sorted(old.keys() | new.keys()):
         if key not in old or key not in new:
             result.append(f"{key} · échantillon " + ("ajouté" if key in new else "retiré"))

@@ -1,5 +1,21 @@
 # Oakley changelog
 
+## [v4.0](https://github.com/Imadioda/Oakley/tree/v4.0) · [Local analysis and comparison](docs/v4.md)
+
+- Compare two to four runs using interactive UpSet intersections, pairwise Spearman correlations, Jaccard overlap, effect scatter plots and gene or pathway heatmaps. Export the current figure as SVG or PNG and include comparisons in the standalone HTML report.
+- Refresh the completed runs list in the workbench without losing existing contrast selections. Navigate gene profiles by keyboard and preserve empty selections in comparison reports.
+- Validate raw counts before saving and verify the matrix fingerprint before execution. Create a new experiment version to rerun an older matrix without a fingerprint.
+- Export all matching genes across pages or download the complete contrast. Review the selected identifiers before consenting to a STRING request.
+- Keep technical paths in a separate local provenance file for new automated reports. Review sample identifiers and free text before sharing.
+- Reconnect a moved macOS launcher to a trusted, prepared Oakley installation.
+- Preview input files, edit a separate sample sheet, check batch balance and estimate disk requirements.
+- Find runs with ⌘ K, move pipeline settings and experiment configurations via JSON, and inspect local cache use.
+- Follow queued runs and recorded host resources.
+- Explore expression and PCA, pin genes, compare up to four differential analyses and compose HTML reports.
+- Explore complete ORA and GSEA tables with seven interactive views. Export SVG, PNG or PDF and trace pathway members back to individual expression plots.
+- Compare pathways across compatible runs and include the selected figure in custom reports. New automated reports preserve fgsea precision warnings.
+- Validate empty or duplicate GMT entries, preserve optional transcriptome paths and use native file pickers for both types of JSON.
+
 ## [v3.6](https://github.com/Imadioda/Oakley/tree/v3.6) · Run progress
 
 - Follow local jobs from the top bar and receive an in-app notification on completion, failure or cancellation.

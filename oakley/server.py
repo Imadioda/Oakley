@@ -1,5 +1,6 @@
 """API de bureau sur une interface de bouclage, protégée par un jeton de session."""
 import csv
+import io
 import json
 import os
 import re
@@ -11,9 +12,9 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import Body, FastAPI, Request, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from . import jobs, plans, report, resources, progress, workspace as local_state
+from . import studio, tasks, jobs, plans, report, resources, progress, workspace as local_state
 from .bulk import Study, Options
 from .demos import demo
 from .workflow import ROOT
@@ -21,11 +22,12 @@ from .workflow import ROOT
 WEB=ROOT/"desktop/web"
 TOKEN=os.environ.get("OAKLEY_TOKEN") or secrets.token_urlsafe(32)
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+app.include_router(studio.router)
 
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js","/progress.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/studio.js","/comparison.js","/functional.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js","/progress.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
             return JSONResponse({"detail":"Session invalide"}, status_code=403)
     result=await call_next(req)
@@ -54,6 +56,11 @@ def styles():
 @app.get("/ui.js")
 def javascript():
     return FileResponse(WEB/"ui.js",media_type="application/javascript")
+
+
+@app.get("/comparison.js")
+def comparison_script():
+    return FileResponse(WEB/"comparison.js", media_type="application/javascript")
 
 
 @app.get("/advanced.js")
@@ -148,8 +155,13 @@ def inspect(spec:Study, parent_id:str | None=None):
             previous = c.execute("SELECT plan FROM study_versions WHERE study_id=?", (parent_id,)).fetchone()
         if previous:
             differences = plans.changes(json.loads(previous["plan"]), plan)
-    return {"samples":[dict(id=s.sample_id,group=s.group,replicate=s.replicate,batch=s.batch) for s in data.samples],
+    return {"matrix_sha256":plan.get("matrix_sha256"), "samples":[dict(id=s.sample_id,group=s.group,replicate=s.replicate,batch=s.batch) for s in data.samples],
             "warnings":data.warnings, "plan_signature":plans.signature(plan), "changes":differences}
+
+
+@app.post("/api/studio/validate", status_code=202)
+def validate_inputs(spec: Study, parent_id: str | None = None):
+    return tasks.submit(inspect, spec, parent_id)
 
 
 @app.post("/api/studies")
@@ -284,20 +296,61 @@ def download(key:str, name:str):
     return FileResponse(path,filename=path.name)
 
 
-@app.get("/api/jobs/{key}/genes")
-def genes(key:str, contrast:int=Query(1,ge=1), search:str="",offset:int=Query(0,ge=0)):
-    if jobs.status(key)!="completed":
+def gene_table(key, contrast):
+    if jobs.status(key) != "completed":
         raise ValueError("Résultats indisponibles")
-    path=jobs.RUNS/key/"results/analysis"/f"DEG-{contrast}.tsv"
-    result=[]
-    matched=0
-    with path.open() as stream:
-        for row in csv.DictReader(stream,delimiter="\t"):
-            if search.casefold() in row["gene_id"].casefold() or search.casefold() in row.get("symbol","").casefold():
-                if offset<=matched<offset+50:
-                    result.append(row)
-                matched+=1
-    return {"rows":result,"total":matched}
+    root = jobs.RUNS/key
+    path = root/"results/analysis"/f"DEG-{contrast}.tsv"
+    if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+        raise HTTPException(404, "Table de gènes indisponible pour ce contraste.")
+    return path
+
+
+def matching_genes(reader, search):
+    term = search.strip().casefold()
+    for row in reader:
+        if not term or term in row["gene_id"].casefold() or term in (row.get("symbol") or "").casefold():
+            yield row
+
+
+@app.get("/api/jobs/{key}/genes")
+def genes(key: str, contrast: int = Query(1, ge=1), search: str = "", offset: int = Query(0, ge=0)):
+    rows, identifiers = [], {}
+    matched = 0
+    with gene_table(key, contrast).open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t")
+        for row in matching_genes(reader, search):
+            if offset <= matched < offset + 50:
+                rows.append(row)
+            if len(identifiers) <= 100:
+                symbol = row.get("symbol")
+                identifiers[symbol if symbol and symbol != "NA" else row["gene_id"]] = None
+            matched += 1
+        total = reader.line_num - 1
+    return {"rows": rows, "total": matched, "all": total,
+            "identifiers": list(identifiers) if len(identifiers) <= 100 else None}
+
+
+def filtered_tsv(path, search):
+    with path.open(encoding="utf-8", newline="") as stream:
+        reader = csv.DictReader(stream, delimiter="\t")
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=reader.fieldnames, delimiter="\t", lineterminator="\n")
+        writer.writeheader()
+        for row in matching_genes(reader, search):
+            writer.writerow(row)
+            if buffer.tell() >= 65536:
+                yield buffer.getvalue()
+                buffer.seek(0)
+                buffer.truncate()
+        yield buffer.getvalue()
+
+
+@app.get("/api/jobs/{key}/genes/file")
+def export_genes(key: str, contrast: int = Query(1, ge=1), search: str = ""):
+    path = gene_table(key, contrast)
+    return StreamingResponse(filtered_tsv(path, search), media_type="text/tab-separated-values",
+                             headers={"Content-Disposition": 'attachment; filename="oakley-genes.tsv"'})
 
 
 if __name__=="__main__":

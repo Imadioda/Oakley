@@ -2,9 +2,12 @@
 import csv
 import json
 import math
+import re
 from collections import Counter
 from html import escape
 from pathlib import Path
+
+from . import functional
 
 
 def esc(value):
@@ -88,6 +91,18 @@ def volcano_data(path, alpha):
     return svg.replace("<svg ", f'<svg data-total="{total}" data-hits="{len(hits)}" aria-label="{label}" ', 1), label
 
 
+def share_fields(value):
+    """Keep analytical settings, omit machine paths even in keys and free text."""
+    if isinstance(value, dict):
+        return {key: share_fields(item) for key, item in value.items()
+                if share_fields(key) == key and key not in {"path", "csv", "samples_csv", "bam_dir"}}
+    if isinstance(value, list):
+        return [share_fields(item) for item in value]
+    if isinstance(value, str) and re.search(r"(?:^|[\s=:('\"«])(?:~?/[\w.]|[a-zA-Z]:[\\/]|\\\\)|file://", value):
+        return "[chemin local masqué]"
+    return value
+
+
 def generate(root):
     root=Path(root)
     out=root/"results"
@@ -145,7 +160,7 @@ def generate(root):
                 for r in stats["pca"]]
         a,b=stats["variance"]
         figure("pca","Analyse en composantes principales",scatter(points,f"PC1 ({a} %)",f"PC2 ({b} %)"),
-               "Log2 des comptages normalisés + 1, jusqu’à 500 gènes variables. Survoler un point pour lire son groupe.")
+               "ACP et carte thermique descriptives · log₂(comptages normalisés par DESeq2 + 1), sans ajustement des covariables. ACP sur 500 gènes variables au maximum.")
         figure("heatmap","Expression relative",heat(stats["heat"]),
                "Jusqu’à 20 gènes variables, centrés et réduits par ligne. Le bleu indique une valeur sous la moyenne, le rouge une valeur supérieure.")
     for i,item in enumerate(stats.get("contrasts",[]),1):
@@ -160,21 +175,53 @@ def generate(root):
                 ["Ensemble","Taille","Gènes retenus","p ajustée"],[[r["term"],r["size"],r["hits"],f'{r["padj"]:.3g}'] for r in item["enrichment"]]))
         result_section(item.get("gsea"),"GSEA · fgsea sur le classement signé")
         result_section(item.get("splicing"),"Utilisation différentielle des exons · limma diffSplice")
-    warning="".join(f"<li>{esc(w)}</li>" for w in run["warnings"])
+        if item.get("enrichment") or item.get("gsea"):
+            notices = set()
+            for mode in ("dot", "bars", "curve", "heat"):
+                if not item.get("gsea" if mode in ("bars", "curve") else "enrichment"):
+                    continue
+                try:
+                    view = functional.View(contrast=i, mode=mode, threshold=alpha)
+                    rendered = functional.render(out.resolve(), view)
+                    notices.update(rendered["warnings"])
+                    if rendered["svg"]:
+                        (out/f"functional-{mode}-{i}.svg").write_text(rendered["svg"],encoding="utf-8")
+                        sections.append(rendered["svg"])
+                except (KeyError, OSError, ValueError, IndexError) as exc:
+                    notices.add(f"Figure {mode} indisponible · {exc}")
+            sections.extend("<p>"+esc(n)+"</p>" for n in sorted(notices))
     provenance=dict(options=opts,versions=run["versions"],design=stats.get("design"),experiment=study,
                     parameters=run["parameters"],inputs=manifest.get("files",manifest.get("inputs")))
     if "revision" in request:
         revision = request["revision"]
         provenance["revision"] = {k:v for k,v in revision.items() if k != "plan"}
         provenance["revision"]["source"] = revision["plan"]["source"]
+        if "matrix_sha256" in revision["plan"]:
+            provenance["revision"]["matrix_sha256"] = revision["plan"]["matrix_sha256"]
     if (out/"design.json").exists():
         provenance["analysis"]=json.loads((out/"design.json").read_text())
     if (out/"tximport-session.txt").exists():
         provenance["tximport"]=(out/"tximport-session.txt").read_text()
     if (out/"analysis/session.txt").exists():
         provenance["R"]=(out/"analysis/session.txt").read_text()
+    (out/"provenance-local.json").write_text(json.dumps(provenance, ensure_ascii=False, indent=2), encoding="utf-8")
+    shared = share_fields({k:v for k,v in provenance.items() if k not in ("tximport","R","analysis")})
+    for key in ("R", "tximport"):
+        if key in provenance:
+            # Keep the R release and package versions, never system-library paths.
+            session = provenance[key].splitlines()
+            shared[key] = [share_fields(line) for line in session
+                           if line.startswith("R version ") or re.search(r"\b[\w.]+_\d+\.\d+", line)]
+    hashes = provenance.get("analysis", {}).get("hashes", {})
+    if hashes:
+        shared["resource_sha256"] = {role: hashes[path] for role, path in {
+            "gmt": study.get("gmt"), **{k: study.get("analysis", {}).get(k)
+                                      for k in ("gene_map", "exon_table", "transcriptome")}
+        }.items() if path in hashes}
+    warning="".join(f"<li>{esc(share_fields(w))}</li>" for w in run["warnings"])
+    study = share_fields(study)
     doc=f"""<!doctype html><html lang="fr"><meta charset="utf-8"><title>Oakley · {esc(study['name'])}</title>
-<style>body{{font:15px/1.55 -apple-system,sans-serif;max-width:820px;margin:42px auto;padding:0 24px;color:#213451}}h2{{margin:36px 0 12px}}h1{{line-height:1.15}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #dfe7ea;padding:7px}}th,b{{color:#007667}}p,li{{color:#536379}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}}svg,table{{break-inside:avoid}}h2{{break-after:avoid}}@media print{{body{{margin:0;font-size:11px}}table{{break-inside:auto}}tr{{break-inside:avoid}}td{{overflow-wrap:anywhere}}}}</style>
+<style>body{{font:15px/1.55 -apple-system,sans-serif;max-width:820px;margin:42px auto;padding:0 24px;color:#213451}}h2{{margin:36px 0 12px}}h1{{line-height:1.15}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #dfe7ea;padding:7px}}th,b{{color:#007667}}p,li{{color:#536379}}pre{{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}}svg{{max-width:100%;height:auto}}svg,table{{break-inside:avoid}}h2{{break-after:avoid}}@media print{{body{{margin:0;font-size:11px}}table{{break-inside:auto}}tr{{break-inside:avoid}}td{{overflow-wrap:anywhere}}}}</style>
 <b>OAKLEY &nbsp; / &nbsp; BULK RNA-SEQ</b><h1>{esc(study['name'])}</h1>
 <p>{esc(study['project'])} · {esc(study['organism'])} · {esc(root.name)}</p>
 <p>{esc(study.get('provenance',''))}</p>
@@ -182,8 +229,8 @@ def generate(root):
 {''.join(sections)}
 <h2>Limites</h2>
 <p>Les versions de référence et le caractère brut des matrices importées sont déclaratifs. Examiner le plan expérimental, les biais et les tailles d’effet avant interprétation. Les simulations servent aux tests logiciels.</p>
-<h2>Provenance locale</h2><p>Ce document contient des chemins et des métadonnées. Les vérifier avant tout partage.</p>
-<pre>{esc(json.dumps(provenance,ensure_ascii=False,indent=2))}</pre></html>"""
+<h2>Provenance scientifique</h2><p>Les identifiants et les métadonnées restent visibles. Vérifiez-les avant diffusion. Le journal de provenance complet est conservé localement.</p>
+<pre>{esc(json.dumps(shared,ensure_ascii=False,indent=2))}</pre></html>"""
     (out/"report.html").write_text(doc,encoding="utf-8")
 
 

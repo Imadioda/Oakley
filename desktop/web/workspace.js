@@ -86,6 +86,7 @@ function studyData(item){
       ["Ensembles de gènes",s.gmt],["Collection",s.collection],["Provenance",s.provenance]])}
     </section>
     ${s.source==="fastq"?'<details class="panel" id="readPaths" hidden></details>':""}
+    ${item.revision?`<div class="panel"><h2>Copie de l’expérience</h2><p>Le JSON contient les métadonnées et les chemins locaux. Gardez-le confidentiel. Les données volumineuses et les résultats restent à leur emplacement.</p><button id="backupStudy">${download} Exporter la configuration</button></div>`:""}
     <details class="panel"><summary>Configuration initiale</summary><pre>${esc(JSON.stringify(s,null,2))}</pre></details>
     ${item.parent_id?`<button class="flat" data-study="${item.parent_id}">${sym("back")}Ouvrir la version d’origine · ${revisionLabel(byId(item.parent_id))}</button>`:""}`
 }
@@ -149,6 +150,7 @@ function study(id,section){
   page.innerHTML=Object.entries(panels).map(([key,body])=>
     `<section id="pane-${key}" role="tabpanel" aria-labelledby="section-${key}" tabindex="0" hidden>${body}</section>`).join("");
   if($("#toPipeline"))$("#toPipeline").onclick=()=>$("#section-pipeline").click();
+  if($("#backupStudy"))$("#backupStudy").onclick=studio.exportStudy(item.id);
   displaySection(section);
   mountPipeline(item,runs[0]?.options||{});
   loadPlan(item)

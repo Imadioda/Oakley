@@ -216,6 +216,24 @@ def advice(text):
 
 
 
+def host_history(folder):
+    path = folder / "host.tsv"
+    if not path.is_file() or path.is_symlink():
+        return []
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 32768))
+            rows = stream.read().decode("ascii").splitlines()[1:][-360:]
+        history = []
+        for line in rows:
+            timestamp, cpu, ram, free = line.split("\t")
+            if cpu and ram and free and 0 <= float(cpu) <= 100 and 0 <= float(ram) <= 100:
+                history.append((int(timestamp), float(cpu), float(ram), int(free)))
+        return history
+    except (OSError, ValueError):
+        return []
+
+
 def snapshot(folder, job, log):
     state = job["status"]
     busy = state in jobs.ACTIVE
@@ -306,4 +324,4 @@ def snapshot(folder, job, log):
     warnings = list(dict.fromkeys((qc.get("warnings") or []) + (run.get("warnings") or [])))
     error = advice((job["error"] or "") + "\n" + log) if state == "failed" else None
     return dict(rows=rows, elapsed=elapsed, queued=age, warnings=warnings,
-                resources=resources() if busy else None, advice=error), history
+                resources=resources() if busy else None, history=host_history(folder), advice=error), history

@@ -13,8 +13,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import plans
-from .bulk import Study, prepare, validate_design, local
+from . import plans, functional
+from .bulk import Study, prepare, validate_design, local, matrix_copy
 from .models import Metadata, Sample
 from .workflow import ROOT
 
@@ -74,7 +74,11 @@ def review(study):
     with tempfile.TemporaryDirectory(dir=HOME) as tmp:
         mode = {"matrix": "explore", "bam": "counts", "fastq": "qc"}[study.source]
         data = prepare(study, mode, Path(tmp))
-        return data, plans.snapshot(study, data, before)
+        plan = plans.snapshot(study, data, before)
+        if study.source == "matrix":
+            plan["matrix_sha256"] = matrix_copy(study.matrix, None, len(data.samples),
+                                                columns=[s.sample_id for s in data.samples])
+        return data, plan
 
 
 def create(study, expected=None, parent_id=None):
@@ -185,6 +189,8 @@ def check_run(study_id, options):
                         parent_id=found["parent_id"], plan=json.loads(found["plan"]))
     study = Study.model_validate_json(found["spec"])
     plans.verify(study, revision)
+    if study.source == "matrix" and plans.matrix_hash(revision) != plans.digest(local(study.matrix)):
+        raise ValueError(plans.CHANGED)
     warnings = []
     if options.pipeline:
         options.pipeline.check(options.mode, options.preprocess)
@@ -193,7 +199,7 @@ def check_run(study_id, options):
         samples = [model.model_validate(x) for x in revision["plan"]["samples"]]
         warnings = validate_design(study, samples, options.mode)
         if study.gmt:
-            local(study.gmt)
+            functional.validate_sets(local(study.gmt))
         if study.analysis.splicing and study.analysis.exon_table:
             local(study.analysis.exon_table)
     return study.model_dump(mode="json"), revision, warnings
@@ -231,11 +237,48 @@ def tail(path):
         return f.read().decode("utf8","replace")
 
 
+def next_in_queue(key):
+    # A worker may have disappeared while the app was open. Skip stale PIDs.
+    with db() as c:
+        rows = c.execute("SELECT id,pid,created FROM jobs WHERE status='queued' ORDER BY created,id").fetchall()
+        for row in rows:
+            if row["id"] == key:
+                return True
+            if time.time() - row["created"] < 15:
+                return False
+            try:
+                if not row["pid"]:
+                    raise ProcessLookupError
+                os.kill(row["pid"], 0)
+                return False
+            except ProcessLookupError:
+                c.execute("UPDATE jobs SET status='failed',error='Exécuteur interrompu' WHERE id=? AND status='queued'",
+                          (row["id"],))
+    return False
+
+
+def record_host(folder):
+    """Optional host metrics. Failure to record must not interrupt a workflow."""
+    from .progress import resources
+    try:
+        metrics = resources()
+        with (folder / "host.tsv").open("a") as out:
+            if out.tell() == 0:
+                print("time_s", "cpu_pct", "ram_pct", "free_bytes", sep="\t", file=out)
+            print(round(time.time()), metrics.get("cpu", ""), metrics.get("ram", ""),
+                  metrics.get("free", ""), sep="\t", file=out)
+    except OSError:
+        pass
+
+
 def work(key):
     from .report import generate, print_pdf
     folder=RUNS/key
     with (HOME/"machine.lock").open("a") as lock:
         while status(key)=="queued":
+            if not next_in_queue(key):
+                time.sleep(.6)
+                continue
             try:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 break
@@ -247,7 +290,11 @@ def work(key):
         print("Démarrage du moteur local",flush=True)
         child=subprocess.Popen([sys.executable,"-u","-m","oakley.bulk",str(folder/"job.json"),str(folder)],
                                start_new_session=True,cwd=ROOT)
+        sample_at = 0
         while child.poll() is None:
+            if time.monotonic() >= sample_at:
+                record_host(folder)
+                sample_at = time.monotonic() + 5
             if status(key)=="cancelling":
                 try:
                     os.killpg(child.pid,signal.SIGTERM)

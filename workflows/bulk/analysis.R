@@ -67,6 +67,10 @@ if(d$mode!="counts"){
                 p <- prcomp(t(logm[ids,,drop=FALSE]),center=TRUE,scale.=FALSE)
                 out$variance <- round(100*p$sdev[1:2]^2/sum(p$sdev^2),2)
                 out$pca <- data.frame(sample=meta$sample_id,group=meta$group,pc1=p$x[,1],pc2=p$x[,2])
+                if(ncol(p$x)>=3 && p$sdev[3] > p$sdev[1] * 1e-10){
+                    out$pca$pc3 <- p$x[,3]
+                    out$variance3 <- round(100*p$sdev[3]^2/sum(p$sdev^2),2)
+                }
                 save_table(out$pca,"pca.tsv")
                 z <- t(scale(t(logm[head(ids,20),,drop=FALSE])))
                 cols <- hclust(dist(t(z)))$order
@@ -125,7 +129,10 @@ if(d$mode!="counts"){
                         hits <- keys[sig & usable]
                         if(a$gsea){
                             res$key <- keys
-                            item$gsea <- ranked(res[usable,],sets,i)
+                            item$gsea <- withCallingHandlers(ranked(res[usable,],sets,i),
+                                warning=function(w) {
+                                    out$warnings <<- unique(c(out$warnings, paste("GSEA", i, conditionMessage(w))))
+                                })
                         }
                         if(!length(universe)) stop("Aucun gène avec p ajustée pour l'enrichissement")
                         ora <- do.call(rbind,lapply(sets,function(s){

@@ -1,5 +1,7 @@
 """Contrat des expériences et lancement des analyses locales hors de l'interface."""
 import csv
+import hashlib
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -11,7 +13,7 @@ from typing import Literal
 
 from pydantic import Field
 
-from . import align, qc, plans
+from . import align, qc, plans, functional
 from .importer import check_design, load_experiment, read_samples, verify_manifest
 from .extensions import Analysis, annotate, design_rows, digest, prepare_annotation
 from .pipeline import Pipeline, STATISTICS
@@ -147,20 +149,48 @@ def prepare(study, mode, root):
     return manifest
 
 
-def matrix_copy(src, dest, n):
-    seen=set()
-    with local(src).open(encoding="utf-8-sig") as stream, dest.open("x") as out:
-        out.write(stream.readline())
-        for line_num, line in enumerate(stream,2):
-            row=line.rstrip("\r\n").split("\t")
-            if len(row)!=n+1 or not row[0] or row[0] in seen or '"' in row[0]:
-                raise ValueError(f"Matrice ligne {line_num} : gène dupliqué ou format invalide")
-            if any(not v.isascii() or not v.isdecimal() or int(v)>2147483647 for v in row[1:]):
-                raise ValueError(f"Matrice ligne {line_num} : seuls les comptages entiers bruts sont admis")
-            seen.add(row[0])
-            out.write(line)
-    if not seen:
-        raise ValueError("Matrice vide")
+def matrix_copy(src, dest, n, *, columns=None, expected=None):
+    """Validate and hash exactly the bytes read, optionally staging the same rows."""
+    seen = set()
+    sha = hashlib.sha256()
+    with local(src).open("rb") as stream, (dest.open("x", encoding="utf-8") if dest else nullcontext()) as out:
+        try:
+            for number, raw in enumerate(stream, 1):
+                sha.update(raw)
+                try:
+                    line = raw.decode("utf-8-sig" if number == 1 else "utf-8").rstrip("\r\n")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"Matrice ligne {number} : enregistrez le TSV en UTF-8.") from exc
+                row = line.split("\t")
+                if number == 1:
+                    if (len(row) != n + 1 or row[0] != "gene_id"
+                            or (columns is not None and row[1:] != columns)):
+                        raise ValueError("En-tête de matrice incompatible avec le plan vérifié.")
+                    labels = row[1:]
+                else:
+                    if len(row) != n + 1:
+                        raise ValueError(f"Matrice ligne {number} : {n+1} colonnes attendues, {len(row)} reçues.")
+                    if not row[0].strip() or row[0] in seen or '"' in row[0]:
+                        raise ValueError(f"Matrice ligne {number} : identifiant vide, dupliqué ou invalide.")
+                    for label, value in zip(labels, row[1:]):
+                        digits = value.lstrip("0")
+                        if (not value.isascii() or not value.isdecimal() or len(digits) > 10
+                                or int(digits or "0") > 2147483647):
+                            raise ValueError(f"Matrice ligne {number}, échantillon {label} : "
+                                             "comptage brut entier attendu entre 0 et 2147483647.")
+                    seen.add(row[0])
+                if out:
+                    out.write(line + "\n")
+            if not seen:
+                raise ValueError("Matrice vide. Ajoutez au moins un gène.")
+            actual = sha.hexdigest()
+            if expected is not None and actual != expected:
+                raise ValueError(plans.CHANGED)
+            return actual
+        except Exception:
+            if out:
+                dest.unlink(missing_ok=True)
+            raise
 
 
 def collect(output,params,warnings):
@@ -240,7 +270,8 @@ def run(study,opts,root,revision=None):
     entries=[{"key":k} for k in labels]
     inputs=output/"inputs"
     if study.source=="matrix":
-        matrix_copy(study.matrix,output/"counts.tsv",len(labels))
+        matrix_copy(study.matrix, output/"counts.tsv", len(labels), columns=list(labels.values()),
+                    expected=plans.matrix_hash(revision) if revision else None)
     else:
         annotation=next(f.path for f in manifest.files if f.role=="annotation")
         if study.source=="fastq":
@@ -284,10 +315,9 @@ def run(study,opts,root,revision=None):
     (output/"design.json").write_text(json.dumps(design,indent=2))
     gmt=output/"sets.gmt"
     if study.gmt and opts.mode=="de":
-        content=local(study.gmt).read_text(encoding="utf-8-sig")
-        if not content.strip() or any(len(row.split("\t"))<3 for row in content.splitlines()):
-            raise ValueError("Collection GMT invalide")
-        gmt.write_text(content)
+        source=local(study.gmt)
+        functional.validate_sets(source)
+        gmt.write_text(source.read_text(encoding="utf-8-sig"), encoding="utf-8")
     else:
         gmt.touch()
     if opts.mode=="de" and a.splicing and a.exon_table:

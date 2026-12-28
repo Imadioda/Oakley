@@ -11,6 +11,8 @@
   <div class="topbar">
     <button id="menu" aria-label="Afficher ou masquer la navigation" aria-expanded="true" aria-controls="rail"></button>
     <nav id="crumbs" aria-label="Fil d’Ariane"></nav>
+    <button id="quickFind" title="Rechercher dans Oakley (⌘ K)" aria-label="Recherche globale · ⌘ K" aria-keyshortcuts="Meta+k Control+k"></button>
+    <aside id="jobNotice" aria-live="polite" hidden></aside>
     <button id="liveActivity" hidden></button>
     <span class="engine"><i></i>Moteur local <small id="free"></small></span>
   </div>
@@ -22,6 +24,7 @@
     <div class="projectLabel">Projets</div>
     <nav id="projects" aria-label="Projets"></nav>
     <div class="railFoot">
+      <button id="diskManager">Stockage local</button>
       <button id="help" data-nav="help">Aide et raccourcis</button>
     </div>
   </aside>
@@ -42,8 +45,8 @@
     <div class="row"><button id="keepRun" autofocus>Continuer le calcul</button><button class="danger" id="stopRun">Arrêter l’analyse</button></div>
   </dialog>
   <dialog id="draftDialog" aria-labelledby="draftTitle"></dialog>
-  <aside id="jobNotice" aria-live="polite" hidden></aside>
   <div id="toast" role="alert" hidden></div>
+  <dialog id="studio" aria-labelledby="studioTitle"></dialog>
   <script src="/ui.js"></script>
   <script src="/drafts.js"></script>
   <script src="/progress.js"></script>
@@ -51,4 +54,7 @@
   <script src="/library.js"></script>
   <script src="/workspace.js"></script>
   <script src="/editor.js"></script>
+  <script src="/comparison.js"></script>
+  <script src="/studio.js"></script>
+  <script src="/functional.js"></script>
 </body></html>

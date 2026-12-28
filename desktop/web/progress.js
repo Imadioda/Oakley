@@ -80,6 +80,17 @@ function machinePanel(r){
     <div class="row spread diskSpace"><span>Disque libre</span><strong>${r.free!=null?gib(r.free):"Indisponible"}</strong></div>
     ${r.alerts.map(s=>note(s,"warn")).join("")}</section>`
 }
+function hostHistory(rows){
+  if(!rows?.length)return "";
+  const first=rows[0][0],last=rows[rows.length-1][0],duration=Math.max(1,last-first);
+  const line=(i,color)=>`<polyline fill="none" stroke="${color}" stroke-width="1.8" points="${rows.map(r=>((r[0]-first)*260/duration)+","+(100-r[i])).join(" ")}"/>`;
+  return `<div class="followInfo"><h3>Historique de la machine</h3>
+    <p>${num(rows.length)} relevés · ${elapsed(last-first)} · toutes applications</p>
+    ${rows.length>1?`<svg viewBox="0 0 260 100" aria-label="CPU et mémoire de 0 à 100 %">
+    <path d="M0 50h260 M0 99h260" stroke="#d7dfee"/>${line(1,"#4948ca")}${line(2,"#00866a")}</svg>`:""}
+    <p>Maximum <strong style="color:#4948ca">CPU ${num(Math.max(...rows.map(r=>r[1])))} %</strong> · <strong style="color:#00866a">RAM ${num(Math.max(...rows.map(r=>r[2])))} %</strong></p>
+    <small>Minimum libre sur disque · ${(Math.min(...rows.map(r=>r[3]))/2**30).toFixed(2)} Gio</small></div>`
+}
 function progressPanel(d){
   const p=d.progress,busy=active(d.state),duration=p.elapsed??p.queued;
   const title={running:"Analyse en cours",queued:"En attente du moteur",cancelling:"Arrêt demandé",
@@ -96,7 +107,7 @@ function progressPanel(d){
       ${p.advice?`<div class="note error">${hint?`<strong>${esc(hint)}</strong><br>`:""}${esc(p.advice)}</div>`:""}
       <ol>${p.rows.map(stageLine).join("")}</ol>
     </section>
-    <aside>${machinePanel(p.resources)}
+    <aside>${machinePanel(p.resources)}${hostHistory(p.history)}
       ${p.warnings.length?`<details class="note warn runWarnings" open><summary>${num(p.warnings.length)} avertissement(s)</summary><ul>${p.warnings.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
       <div class="followInfo"><h3>Suivi de l’exécution</h3>
       ${busy?`<p>Vous pouvez fermer Oakley et retrouver le calcul dans l’historique.</p>`:""}

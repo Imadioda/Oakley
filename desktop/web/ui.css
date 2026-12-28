@@ -355,6 +355,8 @@ pre{padding:18px;background:var(--night);color:#e1edff;border-radius:10px;white-
 #readPaths td{overflow-wrap:anywhere;min-width:100px}
 #readPaths .scroll,#samplePlan .scroll{max-height:55vh}
 #readPaths th,#samplePlan th{position:sticky;top:0}
+#validation{flex:1 1 270px;min-width:0;margin:0;padding:10px 12px}
+#validation:not([hidden])+small{display:none}
 .formActions{position:sticky;bottom:0;background:white;z-index:2;padding:12px 0;border-top:1px solid var(--line);margin-bottom:0}
 body[data-view=form] main{padding-bottom:0}
 
@@ -565,14 +567,20 @@ body[data-section=pipeline] #toast{bottom:auto;top:calc(var(--bar) + 10px);point
 /* Run timeline, alongside the experiment and result tabs. */
 #liveActivity{margin-left:auto;flex:none;color:var(--accent);border:0;background:var(--tint);padding:6px 12px;gap:7px}
 #liveActivity:not([hidden])+.engine{margin-left:0}
-#jobNotice{position:fixed;right:20px;bottom:22px;z-index:8;display:flex;align-items:center;gap:16px;
-  background:var(--ink);color:white;max-width:min(515px,94vw);padding:14px 14px 14px 21px;border-radius:12px;
-  box-shadow:0 12px 40px #101a3930}
-#jobNotice div{min-width:0}
+#jobNotice{display:flex;align-items:center;gap:8px;min-width:0;flex:0 0 auto;
+  background:var(--night);color:white;padding:3px 6px 3px 13px;border-radius:9px;font-size:12px}
+#jobNotice div{min-width:0;max-width:clamp(140px,18vw,260px);line-height:1.35}
 #jobNotice small{display:block;color:#cad3ed;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#jobNotice button{flex:none;color:var(--ink);padding:7px 10px}
+#jobNotice button{flex:none;color:var(--ink);font-size:12px;padding:5px 9px;border-radius:6px}
 #jobNotice .flat{padding:5px;color:white}
 #jobNotice .flat:hover{background:#ffffff20}
+#jobNotice button:focus-visible{outline-color:white}
+@media(max-width:1100px){
+  #jobNotice:not([hidden])~.engine{display:none}
+}
+@media(max-width:740px){
+  #jobNotice div{display:none}
+}
 .progressLayout{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,28%,335px);gap:clamp(20px,3vw,48px);align-items:start}
 .progressLayout aside,.runTimeline,.runStage>div{min-width:0}
 #cancelDialog{width:min(450px,94vw)}
@@ -628,10 +636,134 @@ body[data-section=pipeline] #toast{bottom:auto;top:calc(var(--bar) + 10px);point
 @media(max-width:730px){
   .progressLayout{grid-template-columns:minmax(0,1fr)}
   #liveActivity:not([hidden])+.engine{display:none}
-  #jobNotice{gap:6px;right:3vw;padding:12px}
   .runStage{font-size:13px}
 }
 @media(max-width:500px){
   #liveActivity span{display:none}
   .stageState{font-size:11px}
+}
+
+/* Local workbench */
+#quickFind{margin-left:auto;min-height:30px;padding:4px 9px;background:var(--paper);color:var(--muted)}
+#quickFind~.engine,#quickFind~#liveActivity{margin-left:0}
+#quickFind kbd{font:12px -apple-system,sans-serif}
+#studio{width:min(850px,93vw);max-height:85vh;border:1px solid var(--line);border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 24px 70px #19243e30}
+#studio::backdrop{background:#15234050}
+#studio>div:first-child{margin-bottom:18px}
+#studio small,.dropHint small{display:block;font-weight:400;margin-top:3px}
+#studio pre{max-height:50vh;overflow:auto;white-space:pre}
+#studio p{margin-block:12px}
+#findAll{width:100%;padding:12px}
+#findResults,.cacheRows,#sheetGrid{margin:12px 0;max-height:48vh;overflow:auto}
+#findResults button{width:100%;text-align:left;justify-content:flex-start;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:13px;gap:14px}
+#findResults button:hover,#findResults button:focus-visible{background:var(--tint)}
+#findResults span,.cacheRows span{min-width:0;overflow-wrap:anywhere;flex:1}
+.cacheRows .row{padding-block:12px;border-bottom:1px solid var(--line)}
+#sheetGrid td{padding:2px}
+#sheetGrid input{min-width:135px;border-radius:4px;font-size:13px}
+#sheetGrid th{position:sticky;top:0;background:var(--paper)}
+.dropHint{border:1px dashed #a3afd3;border-radius:10px;padding:12px 16px;margin-bottom:12px;background:var(--paper);font-weight:550}
+@media(max-width:980px){#quickFind kbd{display:none}}
+
+
+.labHead,.geneTools,#compareChoices .row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-block:14px}
+.labHead,#compareChoices .row{justify-content:space-between}
+.labHead{font-weight:600;color:var(--muted)}
+.geneTools{align-items:flex-end}
+.geneTools input,#compareChoices select{width:auto;max-width:100%}
+.geneTools>input{flex:1;min-width:170px}
+#studio textarea{width:100%;margin-top:8px;display:block;font:inherit;border:1px solid var(--line);border-radius:8px;padding:8px}
+#genePlot svg{display:block;margin:auto;max-width:100%;height:auto;min-width:520px}
+#bookmarks{flex-wrap:wrap}
+#bookmarks button{background:var(--tint);border-color:transparent;color:var(--accent);min-height:28px;padding-block:4px}
+#compared small{display:block;color:var(--muted)}
+#compared h3{margin:18px 0 8px}
+#compared p{margin-block:10px}
+#pcaCanvas svg{display:block;width:100%;max-width:760px;height:auto;margin:auto}
+
+/* File drops are separate from reordering the analysis steps. */
+.planDrop{display:flex;align-items:center;justify-content:space-between;gap:8px 14px;flex-wrap:wrap;
+  padding:7px 12px;border:1px dashed #a3afd3;border-radius:9px;background:var(--paper);font-size:13px;
+  color:var(--muted);margin:10px 0;flex:none}
+.planDrop>span{display:flex;align-items:center;gap:8px}
+.planDrop button{font-size:13px;font-weight:550;padding:5px 10px;min-height:31px;color:var(--accent)}
+.planDrop [role=status]{width:100%;overflow-wrap:anywhere;font-size:13px}
+.planDrop [role=status]:empty{display:none}
+.planDrop .importError{color:#a02f2d}
+.planDrop .importSuccess{color:var(--green)}
+.receivingFiles{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent);background:var(--tint);color:var(--accent)}
+@media(max-height:680px){
+  #pipelineDrop{padding:4px 10px;margin:5px 0}
+  #pipelineDrop .importSuccess{display:none}
+}
+
+/* Functional analysis */
+.functionalJump{margin:18px 0;color:var(--accent)}
+.fnHead,.fnExport,.fnStatus,.fnHeading{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.fnHead{margin:20px 0 15px}
+.fnHead h2,.fnHead p{margin:0}
+.fnHead p,.fnStatus,#fnHint,#fnMembers{font-size:13px;color:var(--muted)}
+.fnExport{gap:6px}
+.fnExport button{min-height:33px;padding:5px 11px;font-size:13px}
+.fnExport svg{width:15px}
+.fnFilters{display:grid;grid-template-columns:1.55fr 1.2fr .8fr .8fr 1.3fr;gap:10px}
+.fnFilters label,.fnFilters input,.fnFilters select{width:100%;min-width:0}
+.fnFilters select,.fnFilters input{font-size:13px;padding:9px 8px}
+.fnStatus{margin:12px 0}
+.fnStatus details{margin:0}
+.fnStatus details .row{margin-top:8px;flex-wrap:wrap}
+.fnStatus input[type=color]{height:32px;width:62px;padding:2px}
+#fnFigure{border:1px solid var(--line);border-radius:12px;max-height:70vh;min-height:120px;background:white}
+#fnFigure svg{width:100%;min-width:720px;display:block;height:auto;max-width:1120px;margin:auto}
+#fnFigure[aria-busy=true]{opacity:.55}
+#fnFigure [data-term]{cursor:pointer}
+#fnFigure [data-term]:hover text,#fnFigure .fnSelected text{font-weight:700}
+#fnFigure [data-term]:hover rect[fill=transparent],#fnFigure .fnSelected rect[fill=transparent]{fill:#f1f3fc}
+#fnHint{margin:10px 0 18px;line-height:1.6}
+#fnDetail{border-top:1px solid var(--line);padding-top:18px}
+.fnHeading select{flex:1;min-width:180px;max-width:100%}
+#fnTerms{margin:14px 0;gap:18px;flex-wrap:wrap}
+#fnTerms b{max-width:100%;overflow-wrap:anywhere}
+#fnTerms span{font-variant-numeric:tabular-nums;color:var(--muted)}
+#fnFilter{max-width:255px}
+#fnGenes .scroll{max-height:365px}
+#fnGenes th{position:sticky;top:0;background:var(--paper)}
+#fnGenes .flat{padding:1px 4px;min-height:1em}
+@media(max-width:1140px){.fnFilters{grid-template-columns:repeat(3,minmax(0,1fr))}.fnFilters label:last-child{grid-column:span 2}#page>.tabs{flex-wrap:wrap}}
+/* Pairwise and multi-series comparisons */
+.cmpToolbar,.cmpViews,.cmpExports,.cmpFields{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cmpToolbar{justify-content:space-between;margin:16px 0 12px}
+.cmpViews{gap:4px}
+.cmpViews button,.cmpExports button{padding:7px 10px;min-height:34px}
+.cmpViews button{border-color:transparent;color:var(--muted)}
+.cmpViews button[aria-pressed=true]{background:var(--tint);color:#3534a1}
+.cmpFields{gap:14px;margin:12px 0}
+.cmpFields select{min-width:145px;font-size:13px}
+#cmpPlot{border:1px solid var(--line);border-radius:11px}
+#cmpPlot svg{display:block;width:100%;min-width:680px;max-width:970px;height:auto;margin:auto}
+#cmpPlot g[data-gene],#cmpPlot g[role=button]{cursor:pointer}
+#cmpPlot g[role=button]:hover>rect:first-of-type,#cmpPlot g[role=button]:focus-visible>rect:first-of-type{fill:#ececff;stroke:var(--accent)}
+#cmpPlot g[data-gene]:focus-visible,#comparisonRows .scroll:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#cmpPlot g[data-gene]:focus-visible>circle,#cmpPlot g[data-gene]:hover>circle{stroke:var(--ink);stroke-width:2}
+#cmpPlot g[data-gene]:hover>text{font-weight:bold;fill:var(--accent)}
+#cmpHint{font-size:13px}
+#comparisonRows small{padding:2px 0 8px;scroll-margin-top:70px}
+#comparisonRows .scroll,.cmpMeta .scroll{max-height:405px}
+#comparisonRows th,.cmpMeta th{position:sticky;top:0;background:var(--paper)}
+.cmpMeta{margin:16px 0;padding-top:12px;border-top:1px solid var(--line)}
+.cmpMeta summary{font-weight:600;cursor:pointer;color:var(--accent)}
+.cmpMeta small{overflow-wrap:anywhere}
+
+/* Keep the export scope next to the active gene search. */
+#stringCount{display:block;margin:14px 0 4px}
+#stringPreview{max-height:8em;overflow:auto;background:var(--paper);border-radius:8px;padding:10px 12px;font-variant-numeric:tabular-nums}
+#stringPreview:empty{display:none}
+.geneSearch input{flex:1 1 200px;width:auto}
+.geneSource{margin-top:16px;padding:12px 0;border-block:1px solid var(--line);align-items:end}
+.geneSource small{align-self:end;padding-bottom:10px}
+.geneSource label{flex:0 1 265px}
+.reportScope{display:block;margin:4px 0 12px}
+#fnFigure:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }

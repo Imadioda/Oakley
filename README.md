@@ -2,7 +2,9 @@
 
 **Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a raw gene count matrix. Build a full analysis or stop at a selected stage. A local Nextflow runner executes the workflow in the background while you inspect results, review logs or prepare another experiment.
 
-**Oakley v3.6** · [Run progress](docs/usage.md#run-progress) · [Local drafts in v3.5](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
+**[Oakley 4.0 · local analysis guide](docs/v4.md)** · Edit sample sheets, reuse JSON workflows, explore genes and pathways, compare up to four analyses and export standalone reports.
+
+**[Source release v4.0](https://github.com/Imadioda/Oakley/tree/v4.0)** · [Run progress](docs/usage.md#run-progress) · [Local drafts](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
 
 [Build and run](#build-and-run) · [Try the editor](#try-the-editor) · [Run a complete analysis](#try-a-complete-analysis) · [Limitations](#current-limitations) · [Changelog](CHANGELOG.md)
 
@@ -10,7 +12,11 @@
 
 *The interface and reports are in French. This example uses synthetic data. A fresh installation starts with an empty experiment library.*
 
-## What's new in v3
+## Comparing analyses in v4
+
+Open **Atelier → Comparer les exécutions** in a completed differential analysis. Choose up to three other compatible results. Select an exclusive intersection, inspect the similarity of ranked effects and compare individual genes on the same log2 fold-change scale. Open the gene or GSEA heatmap to investigate differences across runs. The [comparison guide](docs/v4.md#compare-methods) explains how thresholds, missing values and ties affect these views.
+
+## Version 3 history
 
 | Version | Changes |
 | --- | --- |
@@ -89,7 +95,7 @@ The interface submits a job and immediately receives its ID. A separate worker r
 
 ## Build and run
 
-The tested environment is an Intel Mac running macOS Monterey 12.7.6 with 8 GiB of RAM. This is a source distribution. The build creates a locally signed `Oakley.app` that depends on the surrounding project directory.
+The tested environment is an Intel Mac running macOS Monterey 12.7.6 with 8 GiB of RAM. This is a source distribution. The build creates a locally signed `Oakley.app` that uses an external, prepared project directory.
 
 1. Install Apple's Command Line Tools, Git, Python 3.13, Java compatible with Nextflow, and R 4.5 with `Rscript`. The tested Java version is 26.
 2. Install FastQC, fastp, STAR, Samtools and featureCounts from Subread. Oakley looks in `~/miniconda3/envs/rnaseq/bin` by default. See the [installation notes](docs/usage.md#environment) for other locations and tested versions.
@@ -107,7 +113,9 @@ open Oakley.app
 
 For the optional transcript quantification route, follow the [Salmon setup instructions](docs/extended-analysis.md#setup). Automatic PDF rendering uses Chrome or Chromium.
 
-The scripts prepare the Python environment, verify the pinned Nextflow download, generate both synthetic examples, install MultiQC separately and set up the R analysis packages. Keep the application in the project folder.
+The scripts prepare the Python environment, verify the pinned Nextflow download, generate both synthetic examples, install MultiQC separately and set up the R analysis packages. Open the app once next to the prepared project before moving the launcher. Oakley remembers the engine folder on this Mac. If it is unavailable, choose your trusted prepared checkout when prompted. Hold Option at launch to select another engine. Keep the checkout and its local library in place. Copying the launcher alone does not install the dependencies on a new Mac.
+
+New matrix revisions validate all rows and bind the raw TSV to the saved plan with SHA-256. To rerun an older matrix without a fingerprint, use **Créer une version**. Historical results stay readable. New automatic HTML and PDF reports omit technical file paths. Review sample IDs and free text before sharing. Keep `provenance-local.json`, older reports and the working directory private.
 
 ### Upgrading an existing checkout
 

@@ -28,6 +28,67 @@ class PlanTests(unittest.TestCase):
                            provenance="Simulation", contrasts=[dict(case="B", control="A")])
         self.signature = server.inspect(self.study)["plan_signature"]
 
+    def test_matrix_drift_and_staging(self):
+        path = Path(self.study.matrix)
+        key = jobs.create(self.study, self.signature)
+        _, revision, _ = jobs.check_run(key, Options(mode="de"))
+        stamp = path.stat().st_mtime_ns
+        path.write_text(path.read_text().replace("g1\t1", "g1\t2"))
+        os.utime(path, ns=(stamp, stamp))
+        with self.assertRaisesRegex(ValueError, "comptages"):
+            jobs.create(self.study, self.signature)
+        with self.assertRaisesRegex(ValueError, "comptages"):
+            jobs.launch(key, Options(mode="de"))
+        dest = jobs.HOME / "counts.tsv"
+        with self.assertRaisesRegex(ValueError, "comptages"):
+            bulk.matrix_copy(path, dest, 4, expected=plans.matrix_hash(revision))
+        self.assertFalse(dest.exists())
+        self.assertIn("Comptages modifiés", server.inspect(self.study, key)["changes"])
+
+    def test_invalid_last_row_rejected_at_inspection(self):
+        path = Path(self.study.matrix)
+        original = path.read_text()
+        for row, error in [("g2\t2\t0.5\t1\t0", "ligne 3, échantillon c"),
+                           ("g1\t0\t0\t0\t0", "dupliqué"), ("g2\t0", "colonnes")]:
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, error):
+                path.write_text(original + row)
+                server.inspect(self.study)
+
+    def test_legacy_revision_is_not_silently_trusted(self):
+        with self.assertRaisesRegex(ValueError, "nouvelle version"):
+            plans.matrix_hash({"plan": {}})
+
+    def test_report_keeps_technical_provenance_local(self):
+        home = jobs.HOME
+        out = home / "results"
+        out.mkdir()
+        private = "/Users/sentinel/private sample.tsv"
+        study = self.study.model_dump()
+        study.update(matrix=private, provenance="Dossier " + private)
+        (home/"request.json").write_text(json.dumps(dict(study=study, options={})))
+        (out/"run.json").write_text(json.dumps(dict(samples={}, metrics={}, workflow="de",
+            warnings=["Source " + private], versions={private:"1"}, parameters={"x":private})))
+        (out/"manifest.oakley.json").write_text(json.dumps(dict(samples=[], inputs=[{"path":private}])))
+        report.generate(home)
+        html = (out/"report.html").read_text()
+        self.assertNotIn("sentinel", html)
+        self.assertIn("Fictif", html)
+        self.assertIn(private, (out/"provenance-local.json").read_text())
+
+    def test_filtered_download_covers_all_pages_and_matches_symbols(self):
+        output = jobs.RUNS / "example" / "results" / "analysis"
+        output.mkdir(parents=True)
+        path = output / "DEG-1.tsv"
+        path.write_text("gene_id\tsymbol\n" + "".join(f"G{i}\tSIM{i}\n" for i in range(120)))
+        with patch.object(jobs, "status", return_value="completed"):
+            page = server.genes("example", 1, "sim", 100)
+            self.assertEqual(len(page["rows"]), 20)
+            self.assertEqual(page["total"], 120)
+            self.assertIsNone(page["identifiers"])
+            self.assertEqual(server.genes("example", 1, "G119", 0)["identifiers"], ["SIM119"])
+            self.assertEqual("".join(server.filtered_tsv(path, "sim")), path.read_text())
+            self.assertEqual("".join(server.filtered_tsv(path, "missing")), "gene_id\tsymbol\n")
+
     def swap(self):
         stamp = self.csv.stat().st_mtime_ns
         self.csv.write_text(self.csv.read_text().translate(str.maketrans("AB", "BA")))

@@ -1,8 +1,127 @@
 import AppKit
+import UniformTypeIdentifiers
 import WebKit
 
+// The file URL must originate in Finder or the native picker. Never accept a
+// path supplied by a web message for this reader.
+func jsonDocument(_ url: URL, experiment: Bool = false) -> [String: String] {
+    let limit = experiment ? 8_000_000 : 65_536
+    let sizeError = experiment ? "Expérience supérieure à 8 Mo." : "Modèle supérieur à 64 Kio."
+    guard url.isFileURL, url.pathExtension.lowercased() == "json" else {
+        return ["error": "Choisissez un fichier .json exporté par Oakley."]
+    }
+    do {
+        let properties = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard properties.isRegularFile == true else { return ["error": "Fichier JSON attendu."] }
+        guard (properties.fileSize ?? 0) <= limit else { return ["error": sizeError] }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let data = try file.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit else { return ["error": sizeError] }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return ["error": "Le fichier JSON doit être encodé en UTF-8."]
+        }
+        return ["name": url.lastPathComponent, "text": text]
+    } catch {
+        return ["error": error.localizedDescription]
+    }
+}
+
+final class StudyView: WKWebView {
+    // Let WebKit handle text drags and the editor's internal step reordering.
+    private func hasFiles(_ sender: NSDraggingInfo) -> Bool {
+        sender.draggingPasteboard.availableType(from: [.fileURL]) != nil
+    }
+
+    private func hover(_ active: Bool) {
+        evaluateJavaScript("window.oakleyDrag?.(\(active))", completionHandler: nil)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard hasFiles(sender) else { return super.draggingEntered(sender) }
+        hover(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hasFiles(sender) ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        hover(false)
+        if let sender = sender, hasFiles(sender) { return }
+        super.draggingExited(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        hasFiles(sender) || super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard hasFiles(sender) else { return super.performDragOperation(sender) }
+        hover(false)
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !urls.isEmpty else { return false }
+        let point = convert(sender.draggingLocation, from: nil)
+        var args: [String: Any] = ["paths": urls.map(\.path), "x": point.x,
+            "y": isFlipped ? point.y : bounds.height - point.y, "documentData": NSNull()]
+        if urls.count == 1, urls[0].pathExtension.lowercased() == "json" {
+            args["documentData"] = jsonDocument(urls[0])
+        }
+        callAsyncJavaScript("await window.oakleyDrop(paths, documentData, x, y); return true",
+                            arguments: args, in: nil, in: .page) { [weak self] result in
+            if case .failure(let error) = result {
+                NSLog("Oakley drop: %@", error.localizedDescription)
+                self?.evaluateJavaScript("toast('Impossible de traiter le dépôt. Utilisez le sélecteur de fichiers.')")
+            }
+        }
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if let sender = sender, hasFiles(sender) { return }
+        super.concludeDragOperation(sender)
+    }
+}
+
+
 final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-    let root = Bundle.main.bundleURL.deletingLastPathComponent()
+    // A moved launcher can reuse a prepared checkout without moving its library.
+    private var engine: URL?
+    private func resolveEngine() -> URL? {
+        let files = FileManager.default
+        func ready(_ folder: URL) -> Bool {
+            files.isExecutableFile(atPath: folder.appendingPathComponent(".venv/bin/python").path)
+                && ["oakley/server.py", "desktop/web/index.html", "scripts/nextflow", ".nextflow-version"]
+                    .allSatisfy { files.isReadableFile(atPath: folder.appendingPathComponent($0).path) }
+        }
+        let adjacent = Bundle.main.bundleURL.deletingLastPathComponent()
+        let choose = NSEvent.modifierFlags.contains(.option)
+        if !choose {
+            if ready(adjacent) { return adjacent }
+            if let path = UserDefaults.standard.string(forKey: "OakleyEngine") {
+                let folder = URL(fileURLWithPath: path, isDirectory: true)
+                if ready(folder) { return folder }
+            }
+        }
+        if CommandLine.arguments.contains("--smoke") { return nil }
+        let panel = NSOpenPanel()
+        panel.title = "Retrouver le moteur Oakley"
+        panel.message = "Choisissez votre dossier Oakley déjà préparé. Il contient le moteur Python et donne accès à sa bibliothèque. Choisissez uniquement une installation de confiance."
+        panel.prompt = "Utiliser ce moteur"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        while panel.runModal() == .OK, let folder = panel.url {
+            if ready(folder) { return folder }
+            let alert = NSAlert()
+            alert.messageText = "Installation incomplète"
+            alert.informativeText = "Sélectionnez le dossier qui contient .venv, oakley, desktop et scripts. Sur un nouveau Mac, suivez la section Build and run du README avant de lancer Oakley."
+            alert.runModal()
+        }
+        return nil
+    }
     let token = UUID().uuidString + UUID().uuidString
     let backend = Process()
     let pipe = Pipe()
@@ -13,10 +132,20 @@ final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     var saving = false
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        guard let root = resolveEngine() else {
+            if CommandLine.arguments.contains("--smoke") {
+                print("OAKLEY_DESKTOP_FAILED · moteur introuvable")
+                exit(1)
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        engine = root
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "oakley")
-        web = WKWebView(frame: .zero, configuration: config)
+        web = StudyView(frame: .zero, configuration: config)
+        web.registerForDraggedTypes(web.registeredDraggedTypes + [.fileURL])
         web.navigationDelegate = self
         let size = NSScreen.main?.visibleFrame.size ?? NSSize(width: 1280, height: 800)
         window = NSWindow(contentRect: NSRect(x:0,y:0,width:min(1320,size.width-50),height:min(880,size.height-75)),
@@ -70,13 +199,16 @@ final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard CommandLine.arguments.contains("--smoke"), port != 0,
-              webView.url?.host == "127.0.0.1" else {return}
-        checkUI(30)
+        guard port != 0, webView.url?.host == "127.0.0.1" else {return}
+        if CommandLine.arguments.contains("--smoke") {
+            checkUI(30)
+        } else if let path = engine?.path {
+            UserDefaults.standard.set(path, forKey:"OakleyEngine")
+        }
     }
 
     func checkUI(_ retries:Int) {
-        let query = "Boolean(document.querySelector('[data-nav=home]') && document.querySelector('header h1') && window.webkit.messageHandlers.oakley)"
+        let query = "Boolean(typeof studio !== 'undefined' && document.querySelector('#quickFind svg') && document.querySelector('[data-nav=home]') && document.querySelector('header h1') && window.webkit.messageHandlers.oakley)"
         web.evaluateJavaScript(query) { value, error in
             if (value as? Bool) == true {
                 print("OAKLEY_DESKTOP_OK")
@@ -84,13 +216,17 @@ final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
             } else if retries > 0 {
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { self.checkUI(retries-1) }
             } else {
-                print("OAKLEY_DESKTOP_FAILED",error?.localizedDescription ?? "HTML")
-                NSApp.terminate(nil)
+                self.problem(error?.localizedDescription ?? "Interface indisponible")
             }
         }
     }
 
     func problem(_ message: String) {
+        if CommandLine.arguments.contains("--smoke") {
+            if backend.isRunning { backend.terminate() }
+            print("OAKLEY_DESKTOP_FAILED",message)
+            exit(1)
+        }
         let alert=NSAlert()
         alert.messageText="Oakley"
         alert.informativeText=message
@@ -132,6 +268,43 @@ final class Oakley: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigat
                     let result=issue
                     DispatchQueue.main.async { replyHandler(result == nil ? dest.path : nil,result) }
                 }.resume()
+            }
+        } else if req["action"]=="export", let text=req["text"], text.utf8.count <= 8000000,
+                  let name=req["name"], ["oakley-experiment.json","oakley-pipeline.json","oakley-comparison.html","oakley-plot.svg","oakley-genes.tsv","oakley-report.html"].contains(name) {
+            let panel=NSSavePanel()
+            panel.nameFieldStringValue=name
+            panel.beginSheetModal(for:window) { answer in
+                guard answer == .OK, let dest=panel.url else {replyHandler("",nil);return}
+                do {
+                    try text.write(to:dest,atomically:true,encoding:.utf8)
+                    replyHandler(dest.path,nil)
+                } catch { replyHandler(nil,error.localizedDescription) }
+            }
+        } else if req["action"]=="figure", let text=req["content"], text.utf8.count <= 24_000_000,
+                  let format=req["format"], let data=Data(base64Encoded:text),
+                  (format=="pdf" && data.starts(with:Data("%PDF-".utf8))) ||
+                  (format=="png" && data.starts(with:[137,80,78,71,13,10,26,10])) {
+            let panel=NSSavePanel()
+            panel.nameFieldStringValue="Oakley-figure."+format
+            panel.allowedContentTypes = format=="pdf" ? [.pdf] : [.png]
+            panel.beginSheetModal(for: window) { answer in
+                guard answer == .OK, let url=panel.url else {replyHandler("",nil);return}
+                do {
+                    try data.write(to:url,options:.atomic)
+                    replyHandler(url.path,nil)
+                } catch { replyHandler(nil,error.localizedDescription) }
+            }
+        } else if req["action"]=="pickPipeline" || req["action"]=="pickExperiment" {
+            let experiment=req["action"]=="pickExperiment"
+            let panel = NSOpenPanel()
+            panel.title = experiment ? "Ouvrir une copie d’expérience" : "Importer un pipeline Oakley"
+            panel.prompt = "Importer"
+            panel.allowedContentTypes = [.json]
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.beginSheetModal(for: window) { answer in
+                guard answer == .OK, let url = panel.url else { replyHandler(nil, nil); return }
+                replyHandler(jsonDocument(url,experiment:experiment), nil)
             }
         } else if req["action"]=="pick" {
             let panel=NSOpenPanel()

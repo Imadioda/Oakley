@@ -183,7 +183,9 @@ function showInfo(k){
     <p>Vérifier le plan contrôle les dépendances et les métadonnées. Dans Modèles, enregistrez un parcours pour le réutiliser sur des données compatibles.</p>
     <h2>Suivre une analyse</h2><p>Le bouton d’activité en haut de la fenêtre permet de retrouver une analyse. Progression indique les tâches soumises et les échantillons terminés. Les mesures CPU et mémoire concernent tout le Mac. Journal permet de télécharger les journaux disponibles.</p>
     <h2>Reprendre le travail</h2><p>Ouvrez Brouillons pour retrouver les formulaires et pipelines enregistrés sur ce Mac. Une expérience validée conserve son plan d’origine. Le pipeline reprend les réglages en attente de lancement.</p>
-    <h2>Raccourcis</h2><p><kbd>⌘ \\</kbd> Afficher ou masquer la navigation</p><p><kbd>⌘ F</kbd> Rechercher dans la liste affichée</p><p><kbd>⌘ N</kbd> Créer une expérience</p><p><kbd>Échap</kbd> Fermer le menu ou effacer une recherche</p>
+    <h2>Atelier de résultats</h2><p>Dans une analyse différentielle terminée, ouvrez Atelier pour tracer un gène, consulter la PCA, comparer les exécutions et composer un rapport. Les seuils de comparaison filtrent les résultats déjà calculés.</p>
+    <h2>Transférer une expérience</h2><p>Dans Données, exportez sa configuration. Utilisez Stockage local pour ouvrir la copie sur un autre ordinateur. Adaptez les chemins aux fichiers disponibles.</p>
+    <h2>Raccourcis</h2><p><kbd>⌘ K</kbd> Recherche globale</p><p><kbd>⌘ \\</kbd> Afficher ou masquer la navigation</p><p><kbd>⌘ F</kbd> Rechercher dans la liste affichée</p><p><kbd>⌘ N</kbd> Créer une expérience</p><p><kbd>Échap</kbd> Fermer le menu ou effacer une recherche</p>
     <h2>Stockage local</h2><p>Gardez les données importées à leur emplacement. Les résultats sont enregistrés dans le dossier suivant.</p><code class="break">${esc(home.location)}</code></div>`
 }
 const input=(id,label,v="",extra="")=>`<label class="${id==="provenance"?"wide":""}"><span>${esc(label)}</span><input id="${id}" value="${esc(v)}" ${extra}></label>`;
@@ -205,19 +207,20 @@ function newStudy(s={},editing=false,resume=null){
   ${select("source","Point de départ",{fastq:"FASTQ ou FASTQ.gz",matrix:"Comptages bruts · TSV",bam:"Alignement Oakley · BAM"},s.source)}
   </div><datalist id="projectList">${[...new Set(home.studies.map(e=>e.spec.project))].map(x=>`<option value="${esc(x)}"></option>`).join("")}</datalist></div>
   <div class="panel"><h2>Fichiers locaux</h2><div id="inputs"></div>
-  </div><div class="row spread footer formActions"><small>Les fichiers restent à leur emplacement.</small><button class="primary" id="inspect">Vérifier les données</button></div></div>
+  </div><div class="row spread footer formActions"><div id="validation" role="status" hidden></div><small>Les fichiers restent à leur emplacement.</small><button class="primary" id="inspect">Vérifier les données</button></div></div>
   <div id="checked"></div>`;
   function showFields(){
     const src=value("source");
+    $("#validation").hidden=true;
     $("#quantifier")?.closest("label").remove();
-    $("#inputs").innerHTML=`<p>${src==="matrix"?"Le CSV contient sample_id, group, replicate et éventuellement batch. Le TSV commence par gene_id puis les identifiants des échantillons.":src==="fastq"?"Le CSV contient sample_id, group, replicate, fastq_r1 et, si nécessaire, fastq_r2 et batch. Chemins des lectures relatifs au CSV ou absolus.":"Choisissez le dossier contenant le run.json du module d’alignement et le dossier samples."}</p>
+    $("#inputs").innerHTML=`<p>${src==="matrix"?"Aucun FASTA ni GTF requis. Le CSV contient sample_id, group, replicate et éventuellement batch. Le TSV commence par gene_id puis les identifiants des échantillons. Ajoutez le GMT après vérification.":src==="fastq"?"Le CSV contient sample_id, group, replicate, fastq_r1 et, si nécessaire, fastq_r2 et batch. Chemins des lectures relatifs au CSV ou absolus.":"Choisissez le dossier contenant le run.json du module d’alignement et le dossier samples."}</p>
     <div class="grid section">${src==="bam"?pick("bam_dir","Dossier d’alignement",s.bam_dir,true):pick("samples_csv","Métadonnées des échantillons · CSV",s.samples_csv)}
     ${src==="matrix"?pick("matrix","Comptages bruts · TSV",s.matrix)+input("provenance","Provenance et méthode de comptage",s.provenance)+check("raw_counts","Je confirme des comptages bruts entiers, sans normalisation ni transformation.",s.raw_counts):
     src==="fastq"?pick("fasta","Génome · FASTA",s.fasta)+pick("annotation","Annotation · GTF pour le comptage",s.annotation)+input("genome_version","Version du génome",s.genome_version)+input("annotation_version","Version de l’annotation",s.annotation_version)+(s.source==="fastq"&&s.provenance?input("provenance","Provenance",s.provenance):""):""}</div>`;
     $("#inputs .grid").insertAdjacentHTML("beforeend",advancedInputs(s,src));
-    if($("#quantifier"))$("#quantifier").onchange=()=>$("#cdnaBox").hidden=value("quantifier")!=="Salmon";
     if($("#quantifier"))$("#entry .panel:first-child .grid").append($("#quantifier").closest("label"));
     attachCatalog();
+    studio.inputs(src);
     $("#checked").innerHTML=""
   }
   showFields();
@@ -228,7 +231,7 @@ function newStudy(s={},editing=false,resume=null){
     if($("#quantifier"))savedQuantifier=value("quantifier");
     cached[source]=[...$("#inputs").querySelectorAll("input")].map(e=>[e.id,e.value,e.checked]);
     source=value("source");showFields();
-    if($("#quantifier")){$("#quantifier").value=savedQuantifier;$("#quantifier").onchange()}
+    if($("#quantifier"))$("#quantifier").value=savedQuantifier;
     for(const [id,v,checked] of cached[source]||[]){
       const field=document.getElementById(id);
       if(field){field.value=v;field.checked=checked}
@@ -281,12 +284,17 @@ function newStudy(s={},editing=false,resume=null){
     if(remove||e.target.closest("#addContrast"))saveForm()
   });
   $("#inspect").onclick=async()=>{
+    const status=$("#validation");
+    status.className="note";status.hidden=false;
+    status.textContent=value("source")==="matrix"?"Vérification du plan et de chaque ligne de comptages…":"Vérification des fichiers et du plan…";
     try{
       if(!value("project")||!value("name")||!value("organism")) throw Error("Renseignez le projet, l’expérience et l’organisme.");
       $("#inspect").disabled=true;$("#inspect").textContent="Vérification…";
-      $("#entry").inert=true;
+      document.querySelectorAll("#entry .panel").forEach(panel=>panel.inert=true);
       const parent=editing?"?parent_id="+encodeURIComponent(parentId):"";
-      const r=await api("/api/inspect"+parent,spec()),groups=[...new Set(r.samples.map(s=>s.group))];
+      const r=await studio.task("validate"+parent,spec());
+      status.hidden=true;
+      const groups=[...new Set(r.samples.map(s=>s.group))];
       if(epoch!==formEpoch)return;
       const changedSinceDraft=signature&&signature!==r.plan_signature;
       signature=signature||r.plan_signature;
@@ -299,10 +307,12 @@ function newStudy(s={},editing=false,resume=null){
       $(".steps span:last-of-type").classList.add("current");
       $("#checked").innerHTML=`<div class="panel">
       <h2>${r.samples.length} échantillon${r.samples.length>1?"s":""} · ${groups.length} groupe${groups.length>1?"s":""}</h2>${note(advice)}
-      ${changedSinceDraft?note("Les métadonnées ont changé depuis le brouillon. Revérifiez les échantillons et les contrastes avant de créer la version.","warn"):""}
+      ${r.matrix_sha256?`<details><summary>Matrice vérifiée · SHA-256</summary><code class="break">${esc(r.matrix_sha256)}</code></details>`:""}
+      ${changedSinceDraft?note("Les entrées ont changé depuis le brouillon. Revérifiez les échantillons et les contrastes avant de créer la version.","warn"):""}
       ${r.changes.length?`<details class="note warn" open><summary>Changements depuis la version d’origine (${num(r.changes.length)})</summary>
         <ul class="sampleCheck">${r.changes.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></details>`:""}
       ${r.warnings.map(x=>note(x,"warn")).join("")}
+      ${studio.balance(r.samples)}
       <div class="sampleCheck" tabindex="0" role="region" aria-label="Échantillons">${table(["Échantillon","Groupe","Réplicat","Batch"],r.samples.map(x=>tr([x.id,x.group,x.replicate,x.batch||"—"].map(esc))).join(""))}</div>
       </div><div class="panel"><h2>Comparaisons</h2><p>Un log2FC positif indique une expression plus élevée dans le groupe étudié. Laissez les deux champs vides pour une analyse sans contraste.</p>
       <div id="contrasts"></div>${groups.length>1?'<button id="addContrast" class="flat">＋ Ajouter un contraste</button>':""}
@@ -324,11 +334,13 @@ function newStudy(s={},editing=false,resume=null){
         $(".steps span:last-of-type").classList.remove("current");
         saveForm();window.scrollTo(0,0)
       };
+      const createLabel=$("#create").textContent;
       $("#create").onclick=async()=>{
         try{let cfg=spec();
           if(cfg.contrasts.some(c=>!c.case||!c.control||c.case===c.control))throw Error("Chaque contraste demande deux groupes différents.");
           $("#create").disabled=true;
           $("#checked").inert=true;
+          $("#create").textContent="Contrôle final et enregistrement…";
           const submitted=drafts.get(draftKey);
           const params=new URLSearchParams({plan_signature:r.plan_signature});
           if(editing)params.set("parent_id",parentId);
@@ -341,10 +353,20 @@ function newStudy(s={},editing=false,resume=null){
           if(epoch===formEpoch){
             filter="";origin="home";resetLibrary();study(id)
           }
-        }catch(e){if(epoch===formEpoch){toast(e.message);$("#checked").inert=false;$("#create").disabled=false}}
+        }catch(e){if(epoch===formEpoch){toast(e.message);$("#checked").inert=false;$("#create").disabled=false;$("#create").textContent=createLabel}}
       };
       saveForm();window.scrollTo(0,0)
-    }catch(e){if(epoch===formEpoch)toast(e.message)}finally{if(epoch===formEpoch){$("#entry").inert=false;$("#inspect").disabled=false;$("#inspect").textContent="Vérifier les données"}}
+    }catch(e){
+      if(epoch===formEpoch){
+        status.hidden=false;status.className="note warn";status.textContent=e.message;
+        status.scrollIntoView({block:"nearest"})
+      }
+    }finally{
+      if(epoch===formEpoch){
+        document.querySelectorAll("#entry .panel").forEach(panel=>panel.inert=false);
+        $("#inspect").disabled=false;$("#inspect").textContent="Vérifier les données"
+      }
+    }
   };
   if(resume?.plan)$("#inspect").click()
 }
@@ -428,16 +450,19 @@ async function updateJob(stamp){
 }
 function renderJob(){
   let d=detail,s=selected.spec,stats=d.stats,done=d.state==="completed",busy=active(d.state);
+  const shared=d.files.some(f=>f.name==="results/provenance-local.json");
   let tabs={}; if(done)tabs.summary="Synthèse";tabs.progress="Progression";
   if(d.files.some(f=>f.name.endsWith(".svg")))tabs.plots="Figures";
-  if(stats?.contrasts.length)tabs.genes="Gènes";
+  if(stats?.contrasts.length){tabs.genes="Gènes";tabs.studio="Atelier"}
+  if(done&&d.files.some(f=>/^results\/analysis\/(enrichment|gsea)-\d+\.tsv$/.test(f.name)))tabs.functional="Analyse fonctionnelle";
   if(d.files.length)tabs.files="Fichiers";tabs.logs="Journal";
   if(stats?.contrasts.length&&contrast>stats.contrasts.length)restoreContrast(1);
   const keepScroll=window.scrollY,logTop=$("#body pre")?.scrollTop;
   if(!tabs[tab])tab=Object.keys(tabs)[0];
   page.innerHTML=`<div class="row spread context">
     <div class="row">${badge(d.state)}<span title="${job.id}">${revisionLabel(selected)} · ${modes[job.options.mode]} · ${date(job.created)}</span></div>
-    ${done?`<div class="row">${dl("results/report.html","Rapport HTML")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
+    ${done?`<div class="row">${dl("results/report.html",shared?"Rapport HTML":"HTML · archive")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
+    ${done?`<small class="reportScope">${shared?"HTML et PDF · identifiants visibles. Vérifiez le texte avant diffusion. Conservez provenance-local.json en privé.":"Rapport archivé · peut contenir des chemins locaux et des identifiants. Vérifiez-le avant partage."}</small>`:""}
     ${job.error?note(job.error,"error"):""}
     ${done&&!selected.revision&&stats?.contrasts.length&&["summary","plots"].includes(tab)?`<small>Les figures affichées sont actualisées à partir des tableaux. Les rapports archivés conservent leurs figures d’origine.</small>`:""}
     ${tab!=="progress"&&d.run?.warnings?.length?`<details class="note warn runWarnings"><summary>${num(d.run.warnings.length)} avertissement${d.run.warnings.length>1?"s":""} à examiner avant interprétation</summary>
@@ -445,7 +470,7 @@ function renderJob(){
       ${d.files.some(f=>f.name==="results/multiqc_report.html")?dl("results/multiqc_report.html","Rapport MultiQC"):""}
     </details>`:""}
     <div class="tabs">${Object.entries(tabs).map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}" class="${v===tab?"selected":""}">${esc(t)}</button>`).join("")}</div>
-    ${stats?.contrasts.length&&["summary","genes","plots"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${num(job.options.alpha)}</small></div>`:""}
+    ${stats?.contrasts.length&&["summary","genes","plots","studio","functional"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${num(job.options.alpha)}</small></div>`:""}
     <div id="body"></div>`;
   if($("#contrast"))$("#contrast").onchange=()=>{restoreContrast(+value("contrast"));rememberResults();renderJob()};
   if($("#cancel")){
@@ -464,6 +489,8 @@ function renderJob(){
     }
   }
   let body=$("#body"),c=stats?.contrasts[contrast-1];
+  if(tab==="studio")studio.results(body,c);
+  if(tab==="functional")functionalPanel(body,job,detail,contrast);
   if(tab==="progress")body.innerHTML=progressPanel(d);
   if(tab==="logs")body.innerHTML=logPanel(d);
   if(busy){if(tab==="logs"&&logTop!=null)$("#body pre").scrollTop=logTop;window.scrollTo(0,keepScroll)}
@@ -478,6 +505,7 @@ function renderJob(){
         <p>${esc(stats.method||"DESeq2")} · ${esc(stats.design)}</p>
         ${table(["Gène","log2FC","p ajustée"],c.top.slice(0,5).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),fmt(r.padj)])).join(""))}</div>
         <div class="panel"><div class="row spread"><h2>Volcano plot</h2><button data-tab="plots" class="flat">Voir les figures</button></div><p>${esc(c.label)}</p><figure data-figure="volcano-${contrast}"></figure></div></div>`:""}
+      ${tabs.functional?`<button class="functionalJump" data-tab="functional">${sym("chart")} Explorer les voies et les gènes ${sym("forward")}</button>`:""}
       ${c?.enrichment?.length?`<div class="panel"><h2>Enrichissement · ${esc(s.collection)}</h2>${table(["Ensemble","Taille","Retenus","p ajustée"],c.enrichment.map(r=>tr([esc(r.term),r.size,r.hits,fmt(r.padj)])).join(""))}</div>`:""}
       ${extraTables(stats,c,metric)}
       ${al?`<div class="panel"><h2>Alignement STAR</h2>${table(["Échantillon","Unité","Entrées","Uniques","Multiples","Sans alignement"],Object.entries(al).map(([k,a])=>tr([esc(run.samples[k]),a.unit==="pairs"?"paires":"lectures",num(a.input),num(a.unique),num(a.multiple),num(a.unmapped)])).join(""))}</div>`:""}
@@ -488,7 +516,7 @@ function renderJob(){
   }
 
   if(tab==="plots"){
-    let charts=[["pca","Analyse en composantes principales","Survolez les points pour identifier les échantillons et les groupes."],["volcano-"+contrast,"Volcano plot","Les points hors seuil peuvent être échantillonnés."],["heatmap","Carte thermique","Gènes les plus variables, centrés et réduits par ligne. Bleu · faible, rouge · élevé."]];
+    let charts=[["pca","Analyse en composantes principales","Vue descriptive · log₂(comptages normalisés par DESeq2 + 1), sans ajustement des covariables. Survolez les points pour identifier les échantillons."],["volcano-"+contrast,"Volcano plot","Les points hors seuil peuvent être échantillonnés."],["heatmap","Carte thermique","Comptages normalisés par DESeq2, log₂(x + 1) sans ajustement. Gènes les plus variables, centrés et réduits par ligne. Bleu · faible, rouge · élevé."]];
     body.innerHTML=charts.filter(([k])=>d.files.some(f=>f.name==="results/"+k+".svg")).map(([k,t,p])=>`<div class="panel"><div class="row spread"><h2>${t}</h2>${dl("results/"+k+".svg","SVG")}</div><p>${p}</p><figure data-figure="${k}"></figure></div>`).join("");
   }
   if(tab==="plots"||tab==="summary"){
@@ -509,15 +537,7 @@ function renderJob(){
       }
     })
   }
-  if(tab==="genes"){
-    body.innerHTML=`<section class="panel"><div class="pair"><input id="search" placeholder="Identifiant ou symbole…" aria-label="Recherche de gène">${dl("results/analysis/DEG-"+contrast+".tsv","Tableau TSV")}</div><div id="geneTable"></div></section>`;
-    if(c?.top?.length){
-      $("#geneTable").insertAdjacentHTML("beforebegin",'<button class="flat section" id="stringFromGenes">Préparer une requête STRING avec les premiers gènes</button>');
-      $("#stringFromGenes").onclick=()=>showResources("string",c.top.map(r=>r.symbol||r.gene_id).join(" "),selected)
-    }
-    $("#search").value=geneSearch;
-    $("#search").oninput=()=>{geneSearch=$("#search").value;offset=0;rememberResults();loadGenes()};loadGenes()
-  }
+  if(tab==="genes")renderGenes(body,c);
   if(tab==="files"){
     body.innerHTML='<section class="panel"><input id="fileFilter" placeholder="Filtrer par nom ou extension…" aria-label="Filtre de fichiers"><div class="files"></div></section>';
     $("#fileFilter").value=fileSearch;
@@ -530,14 +550,67 @@ function renderJob(){
   }
 }
 function fmt(v){return v==null||v==="NA"?"—":Number(v).toPrecision(4)}
-let queryId=0;
-async function loadGenes(){
-  let id=++queryId;
-  let data=await api(`/api/jobs/${job.id}/genes?contrast=${contrast}&offset=${offset}&search=${encodeURIComponent(value("search"))}`);
-  if(id!==queryId||!$("#geneTable"))return;
-  $("#geneTable").innerHTML=`<div class="row spread section"><small>${num(data.total)} résultat${data.total===1?"":"s"} · ${data.total?offset+1:0} à ${offset+data.rows.length}</small><div class="tools"><button id="prev" aria-label="Page précédente" ${offset===0?"disabled":""}>←</button><button id="next" aria-label="Page suivante" ${offset+50>=data.total?"disabled":""}>→</button></div></div>`+
-    table(["Gène","Symbole","Biotype","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join(""));
-  $("#prev").onclick=()=>{offset-=50;rememberResults();loadGenes()};$("#next").onclick=()=>{offset+=50;rememberResults();loadGenes()}
+function renderGenes(body,c){
+  const route=`/api/jobs/${job.id}/genes`,study=selected;
+  const top=(c.top||[]).map(r=>r.symbol&&r.symbol!=="NA"?r.symbol:r.gene_id);
+  const pins=resultState.pins||[];
+  body.innerHTML=`<section class="panel">
+    <div class="row spread geneSearch">
+      <input id="search" type="search" placeholder="Identifiant ou symbole…" aria-label="Recherche de gène">
+      <button id="saveMatches" class="primary" disabled>${download} TSV filtré</button>
+      ${dl("results/analysis/DEG-"+contrast+".tsv","TSV complet")}
+    </div>
+    <div class="row geneSource">${select("geneScope","Sélection pour STRING",{
+      filter:"Résultats filtrés",top:"Premiers gènes du contraste ("+top.length+")",pins:"Épinglés dans l’atelier ("+pins.length+")"
+    },geneSearch?"filter":"top")}
+      <button id="stringFromGenes" disabled>Préparer STRING</button>
+      <small id="selectionInfo" role="status"></small>
+    </div>
+    <div id="geneTable" aria-live="polite"></div></section>`;
+  const field=$("#search"),scope=$("#geneScope"),send=$("#stringFromGenes"),saveMatches=$("#saveMatches"),box=$("#geneTable");
+  const full=body.querySelector("[data-save]");
+  full.classList.remove("primary");
+  let queryId=0,timer,filtered;
+  function selection(){
+    const ids={filter:filtered,top,pins}[scope.value];
+    const unique=[...new Set(ids)];
+    send.disabled=!ids||unique.length<2||unique.length>100;
+    $("#selectionInfo").textContent=(!ids?"Plus de 100":num(unique.length))+
+      (unique.length===1?" identifiant":" identifiants")+(send.disabled?" · 2 à 100 requis":" · envoi après confirmation");
+    send.onclick=()=>showResources("string",unique.join(" "),study)
+  }
+  scope.onchange=selection;
+  function load(delay=0){
+    const stamp=++queryId;
+    clearTimeout(timer);
+    saveMatches.disabled=true;saveMatches.textContent="TSV filtré";
+    filtered=[];selection();
+    box.setAttribute("aria-busy","true");box.innerHTML="<p>Recherche des gènes…</p>";
+    timer=setTimeout(async()=>{
+      const params=new URLSearchParams({contrast,search:field.value.trim()});
+      if(!box.isConnected)return;
+      try{
+        const data=await api(`${route}?${params}&offset=${offset}`);
+        if(stamp!==queryId||!box.isConnected)return;
+        filtered=data.identifiers;selection();
+        full.innerHTML=download+" TSV complet · "+num(data.all);
+        saveMatches.innerHTML=download+" TSV filtré · "+num(data.total);
+        saveMatches.disabled=!data.total||!field.value.trim();
+        saveMatches.onclick=()=>save("oakley-genes.tsv",route+"/file?"+params);
+        box.innerHTML=`<div class="row spread section"><small>${num(data.total)} résultat${data.total===1?"":"s"} · ${data.total?offset+1:0} à ${offset+data.rows.length}</small><div class="tools"><button id="prev" aria-label="Page précédente" ${offset===0?"disabled":""}>←</button><button id="next" aria-label="Page suivante" ${offset+50>=data.total?"disabled":""}>→</button></div></div>`+
+          (data.total?table(["Gène","Symbole","Biotype","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join("")):note("Aucun gène trouvé. Effacez la recherche ou vérifiez l’identifiant."));
+        $("#prev").onclick=()=>{offset-=50;rememberResults();load()};
+        $("#next").onclick=()=>{offset+=50;rememberResults();load()}
+      }catch(e){
+        if(stamp===queryId&&box.isConnected)box.innerHTML=note(e.message,"warn")
+      }finally{if(stamp===queryId)box.setAttribute("aria-busy","false")}
+    },delay)
+  }
+  field.value=geneSearch;
+  field.oninput=()=>{
+    geneSearch=field.value;offset=0;scope.value="filter";rememberResults();load(160)
+  };
+  load()
 }
 document.addEventListener("click",async ev=>{
   let el=ev.target.closest("button,[data-study],[data-job]");if(!el)return;
