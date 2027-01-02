@@ -240,6 +240,7 @@ def run(study,opts,root,revision=None):
     manifest=prepare(study,opts.mode,root)
     if revision is not None:
         plans.verify(study, revision, manifest)
+        plans.verify_files(revision["plan"])
     snapshot=root/"input.oakley.json"
     snapshot.write_text(manifest.model_dump_json(indent=2))
     output=root/"results"
@@ -330,6 +331,37 @@ def run(study,opts,root,revision=None):
     execute("bulk",output,manifest,entries,labels,params,env,versions,collect)
 
 
+def resume(study, opts, root, revision):
+    from .workflow import run_engine, staged_files
+    root = Path(root)
+    plans.verify(study, revision)
+    plans.verify_files(revision["plan"])
+    output = root/"results"
+    state = json.loads((output/"run.json").read_text())
+    params = json.loads((output/"params.json").read_text())
+    module = state["workflow"]
+    if json.loads((output/"checkpoint.json").read_text()) != staged_files(output):
+        raise ValueError("Entrées de reprise modifiées. Lancez une nouvelle analyse.")
+    if study.source == "matrix" and digest(local(study.matrix)) != plans.matrix_hash(revision):
+        raise ValueError(plans.CHANGED)
+    if state["status"] == "completed":
+        return
+    env = align.align_environment() if module == "align" else qc.qc_environment()
+    if module == "bulk":
+        env.update(R_LIBS_USER=str(ROOT/".oakley/R"),LC_ALL="en_US.UTF-8")
+        env["PATH"] += os.pathsep + os.getenv("OAKLEY_ALIGN_BIN","/usr/bin")
+        if params.get("salmon"):
+            env["SALMON_NO_VERSION_CHECK"]="1"
+            env["PATH"]=str(ROOT/".oakley/salmon/bin")+os.pathsep+env["PATH"]
+    state.update(status="running", attempt=state.get("attempt",1)+1)
+    state.pop("error", None)
+    (output/"run.json").write_text(json.dumps(state))
+    print("Reprise Nextflow · vérification du cache", flush=True)
+    run_engine(output, state, params, env,
+               {"bulk":collect,"qc":qc.collect_reports,"align":align.collect_alignment}[module], True)
+
+
 if __name__=="__main__":
     data=json.loads(Path(sys.argv[1]).read_text())
-    run(Study(**data["study"]),Options(**data["options"]),Path(sys.argv[2]),data.get("revision"))
+    action = resume if "--resume" in sys.argv[3:] else run
+    action(Study(**data["study"]),Options(**data["options"]),Path(sys.argv[2]),data.get("revision"))

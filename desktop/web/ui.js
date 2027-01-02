@@ -1,6 +1,6 @@
 "use strict";
 const $=s=>document.querySelector(s), page=$("#page");
-const token=location.hash.slice(1);
+let token=location.hash.slice(1);
 history.replaceState(null,"","/");
 const bridge=window.webkit?.messageHandlers?.oakley;
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -9,6 +9,8 @@ const modes={de:"Expression différentielle",explore:"Exploration",counts:"Compt
 const statusNames={completed:"Terminée",failed:"Échec",running:"En cours",queued:"En attente",cancelled:"Annulée",cancelling:"Annulation"};
 const badge=s=>`<span class="badge ${s||''}">${statusNames[s]||"Prête"}</span>`;
 const num=x=>Number(x).toLocaleString("fr-FR");
+// String(number) retains all the significant digits needed to recover the value.
+const threshold=x=>document.documentElement.lang==="fr"?String(x).replace(".",","):String(x);
 const date=t=>new Date(t*1000).toLocaleString("fr-FR",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 const stat=(k,v)=>`<div class="stat"><small>${esc(k)}</small><strong>${esc(v)}</strong></div>`;
 const note=(s,cls="")=>`<div class="note break ${cls}">${esc(s)}</div>`;
@@ -21,8 +23,29 @@ function toast(message){
   const t=$("#toast"); t.textContent=message;t.hidden=false;
   clearTimeout(banner);banner=setTimeout(()=>t.hidden=true,6500)
 }
+async function renewSession(){
+  const key="oakley.reload";
+  const headers={};
+  if(token)headers.Authorization="Bearer "+token;
+  else{
+    try{
+      if(performance.getEntriesByType("navigation")[0]?.type!=="reload")return;
+      headers["X-Oakley-Reload"]=sessionStorage.getItem(key)||""
+    }catch{return}
+    if(!headers["X-Oakley-Reload"])return
+  }
+  const r=await fetch("/api/session/refresh",{method:"POST",headers,cache:"no-store"});
+  if(!r.ok)return;
+  const session=await r.json();
+  token=session.token;
+  try{sessionStorage.setItem(key,session.ticket)}catch{}
+}
+const sessionReady=renewSession().catch(()=>{});
+setInterval(()=>{if(token)renewSession().catch(()=>{})},30*60*1000);
 async function api(url,data,binary=false){
+  await sessionReady;
   let r=await fetch(url,{headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},method:data?"POST":"GET",body:data?JSON.stringify(data):undefined});
+  if(r.status===403)throw Object.assign(Error("Session invalide"),{session:true});
   if(!r.ok){let msg=await r.json().catch(()=>({})); throw Error(Array.isArray(msg.detail)?msg.detail.map(x=>x.loc.slice(1).join(" / ")+" · "+x.msg).join("\n"):(msg.detail||"Le service local ne répond pas."))}
   return binary?r.blob():r.json()
 }
@@ -31,9 +54,9 @@ const revisionLabel=s=>s.revision ? "Version "+s.revision : "Archive V2";
 const jobsFor=id=>home.jobs.filter(r=>r.study_id===id);
 const fileUrl=(id,name)=>`/api/jobs/${id}/file?name=${encodeURIComponent(name)}`;
 const dl=(name,title="")=>`<button data-save="${esc(name)}" class="${title?'primary':'flat'}" title="Enregistrer ${esc(name)}">${download} ${esc(title)}</button>`;
-async function save(name, url=fileUrl(job.id,name)){
-  if(bridge){let saved=await bridge.postMessage({action:"save",url,name});if(saved) toast("Fichier enregistré dans "+saved)}
-  else{let a=document.createElement("a");a.href=URL.createObjectURL(await api(url,null,true));a.download=name.split("/").pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
+async function save(name, url=fileUrl(job.id,name),selection=null){
+  if(bridge){let saved=await bridge.postMessage({action:"save",url,name,...(selection?{selection:JSON.stringify(selection)}:{})});if(saved) toast("Fichier enregistré dans "+saved)}
+  else{let a=document.createElement("a");a.href=URL.createObjectURL(await api(url,selection,true));a.download=name.split("/").pop();a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)}
 }
 
 const glyph={
@@ -66,11 +89,13 @@ const glyph={
 const sym=k=>icon(glyph[k]);
 const sources={fastq:"FASTQ",matrix:"Comptages",bam:"BAM"};
 const fileIcon=key=>`<span class="sourceIcon ${key}" aria-hidden="true">${sym(key)}</span>`;
-const labels={home:"Expériences",history:"Historique",resources:"Ressources",examples:"Exemples",help:"Aide et raccourcis"};
+const labels={workflows:"Workflows",preferences:"Réglages",home:"Expériences",history:"Historique",resources:"Ressources",examples:"Exemples",help:"Aide et raccourcis"};
 const projects=()=>[...new Set(home.studies.map(s=>s.spec.project))];
 const fold=x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
 let searchText="",stateFilter="",origin="home",previousStudy,previewCache;
 $("#new").insertAdjacentHTML("afterbegin",sym("plus"));
+glyph.workflows="M3 3h6v6H3zM15 15h6v6h-6zM6 9v7q0 2 2 2h7M9 6h7q2 0 2 2v7";
+$("#preferences").insertAdjacentHTML("afterbegin",sym("settings"));
 $("#help").insertAdjacentHTML("afterbegin",sym("help"));
 $("#back").innerHTML=sym("back");
 function switchTo(v,label){
@@ -107,7 +132,8 @@ function switchTo(v,label){
   window.scrollTo(0,0);
   const navKey=labels[v]?v:v==="form"?origin:"home";
   const activeProject=["job","study"].includes(v)?selected.spec.project:filter;
-  $("#nav").innerHTML=["home","history","resources","examples"].map(k=>`<button data-nav="${k}" ${k===navKey&&!(k==="home"&&activeProject)?'aria-current="page"':""}>${sym(k)}${labels[k]}</button>`).join("");
+  $("#nav").innerHTML=["home","history","workflows","resources","examples"].map(k=>`<button data-nav="${k}" ${k===navKey&&!(k==="home"&&activeProject)?'aria-current="page"':""}>${sym(k)}${labels[k]}</button>`).join("");
+  $("#preferences").setAttribute("aria-current",String(v==="preferences"));
   $("#help").setAttribute("aria-current",String(v==="help"));
   $(".projectLabel").hidden=!home.studies.length;
   $("#projects").innerHTML=projects().map(p=>`<button ${activeProject===p&&navKey==="home"?'aria-current="page"':""} data-project="${esc(p)}">${sym("folder")}<span>${esc(p)}</span></button>`).join("");
@@ -153,7 +179,7 @@ async function preview(j){
     target.classList.remove("textPreview");
     const {c,svg}=previewCache;
     const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
-    target.innerHTML=`<div>${simple}${c?`<p>${esc(c.label)} · p ajustée &lt; ${num(j.options.alpha)}</p>
+    target.innerHTML=`<div>${simple}${c?`<p>${esc(c.label)} · p ajustée &lt; ${threshold(j.options.alpha)}</p>
       <div class="directions"><span class="up">${num(c.up)} en hausse</span><span class="down">${num(c.down)} en baisse</span></div>`:`<p>${modes[j.options.mode]}</p>`}
       ${previewLink(j)}</div>
       <button class="previewPlot" data-job="${j.id}" data-plot title="Ouvrir les figures"><img alt="${c?"Volcano plot du premier contraste":"Analyse en composantes principales"}"></button>`;
@@ -189,7 +215,9 @@ function showInfo(k){
     <h2>Stockage local</h2><p>Gardez les données importées à leur emplacement. Les résultats sont enregistrés dans le dossier suivant.</p><code class="break">${esc(home.location)}</code></div>`
 }
 const input=(id,label,v="",extra="")=>`<label class="${id==="provenance"?"wide":""}"><span>${esc(label)}</span><input id="${id}" value="${esc(v)}" ${extra}></label>`;
-const pick=(id,label,v="",folder=false)=>`<div class="wide"><label for="${id}">${esc(label)}</label><div class="pick"><input id="${id}" placeholder="Chemin local…" value="${esc(v)}"><button type="button" data-pick="${id}" data-folder="${folder?'yes':'no'}" aria-label="Parcourir · ${esc(label)}">Parcourir</button></div></div>`;
+const pick=(id,label,v="",folder=false)=>`<div class="wide"><label for="${id}">${esc(label)}</label><div class="pick">
+  <input id="${id}" data-path="${folder?"folder":"file"}" placeholder="${bridge?"Chemin local…":"Chemin absolu"}" value="${esc(v)}">
+  ${bridge?`<button type="button" data-pick="${id}" data-folder="${folder?'yes':'no'}" aria-label="Parcourir · ${esc(label)}">Parcourir</button>`:""}</div></div>`;
 const check=(id,label,on)=>`<label class="check"><input type="checkbox" id="${id}" ${on?"checked":""}>${esc(label)}</label>`;
 const select=(id,label,items,v)=>`<label><span>${esc(label)}</span><select id="${id}">${Object.entries(items).map(([k,t])=>`<option value="${esc(k)}" ${String(v)===k?"selected":""}>${esc(t)}</option>`).join("")}</select></label>`;
 const value=id=>$("#"+id)?.value.trim()||"";
@@ -344,7 +372,7 @@ function newStudy(s={},editing=false,resume=null){
           const submitted=drafts.get(draftKey);
           const params=new URLSearchParams({plan_signature:r.plan_signature});
           if(editing)params.set("parent_id",parentId);
-          const {id}=await api("/api/studies?"+params,cfg);
+          const {id}=await studio.task("save-study?"+params,cfg);
           if(submitted===drafts.get(draftKey)){
             drafts.put(draftKey,null);drafts.background()
           }
@@ -371,15 +399,20 @@ function newStudy(s={},editing=false,resume=null){
   if(resume?.plan)$("#inspect").click()
 }
 
-let geneSearch="",fileSearch="",resultState;
+let geneSearch="",fileSearch="",resultState,geneFilters={},geneChecks=new Map();
+function showGeneMatches(query,significant=false){
+  geneSearch=query;offset=0;
+  geneFilters={significant,exact:Boolean(query),sort:"",descending:false};
+  $('.tabs [data-tab="genes"]').click()
+}
 function restoreContrast(number){
   contrast=number;
   const prior=resultState.genes?.[contrast];
-  geneSearch=prior?.query||"";offset=prior?.offset||0
+  geneSearch=prior?.query||"";offset=prior?.offset||0;geneFilters={...prior?.filters}
 }
 function rememberResults(){
   if(view!=="job"||!job)return;
-  resultState.genes[contrast]={query:geneSearch,offset};
+  resultState.genes[contrast]={query:geneSearch,offset,filters:geneFilters};
   Object.assign(resultState,{contrast,fileSearch,tab});
   drafts.put("result:"+job.id,resultState)
 }
@@ -387,6 +420,7 @@ async function openJob(id,plots=false,direct=false){
   clearTimeout(timer);
   const current=epoch, data=await api("/api/home");
   if(current!==epoch)return;
+  if(job?.id!==id)geneChecks.clear();
   home=data;job=home.jobs.find(j=>j.id===id);selected=byId(job.study_id);contrast=1;offset=0;
   resultState=JSON.parse(JSON.stringify(drafts.get("result:"+id)||{genes:{},figures:{}}));
   restoreContrast(resultState.contrast||1);
@@ -461,16 +495,17 @@ function renderJob(){
   if(!tabs[tab])tab=Object.keys(tabs)[0];
   page.innerHTML=`<div class="row spread context">
     <div class="row">${badge(d.state)}<span title="${job.id}">${revisionLabel(selected)} · ${modes[job.options.mode]} · ${date(job.created)}</span></div>
-    ${done?`<div class="row">${dl("results/report.html",shared?"Rapport HTML":"HTML · archive")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
+    ${done?`<div class="row">${dl("results/report.html",shared?"Rapport HTML":"HTML · archive")}${d.files.some(f=>f.name==="results/report.pdf")?dl("results/report.pdf","PDF"):""}${d.private_summary?dl("results/oakley-private.html","Synthèse pseudonymisée"):""}</div>`:busy?'<button id="cancel" class="danger">Annuler le calcul</button>':""}</div>
     ${done?`<small class="reportScope">${shared?"HTML et PDF · identifiants visibles. Vérifiez le texte avant diffusion. Conservez provenance-local.json en privé.":"Rapport archivé · peut contenir des chemins locaux et des identifiants. Vérifiez-le avant partage."}</small>`:""}
     ${job.error?note(job.error,"error"):""}
+    ${d.resumable?'<button class="primary" id="resumeRun">Reprendre avec le cache Nextflow</button>':""}
     ${done&&!selected.revision&&stats?.contrasts.length&&["summary","plots"].includes(tab)?`<small>Les figures affichées sont actualisées à partir des tableaux. Les rapports archivés conservent leurs figures d’origine.</small>`:""}
     ${tab!=="progress"&&d.run?.warnings?.length?`<details class="note warn runWarnings"><summary>${num(d.run.warnings.length)} avertissement${d.run.warnings.length>1?"s":""} à examiner avant interprétation</summary>
       <ul>${d.run.warnings.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>
       ${d.files.some(f=>f.name==="results/multiqc_report.html")?dl("results/multiqc_report.html","Rapport MultiQC"):""}
     </details>`:""}
     <div class="tabs">${Object.entries(tabs).map(([v,t])=>`<button data-tab="${v}" aria-pressed="${v===tab}" class="${v===tab?"selected":""}">${esc(t)}</button>`).join("")}</div>
-    ${stats?.contrasts.length&&["summary","genes","plots","studio","functional"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${num(job.options.alpha)}</small></div>`:""}
+    ${stats?.contrasts.length&&["summary","genes","plots","studio","functional"].includes(tab)?`<div class="row contrastBar"><label for="contrast">Contraste</label><select class="small" id="contrast">${stats.contrasts.map((c,i)=>`<option value="${i+1}" ${contrast===i+1?"selected":""}>${esc(c.label)}</option>`).join("")}</select><small>p ajustée &lt; ${threshold(job.options.alpha)}</small></div>`:""}
     <div id="body"></div>`;
   if($("#contrast"))$("#contrast").onchange=()=>{restoreContrast(+value("contrast"));rememberResults();renderJob()};
   if($("#cancel")){
@@ -503,10 +538,10 @@ function renderJob(){
       ${c?stat("Avec p ajustée",num(c.tested))+stat("Hausse ↑",num(c.up))+stat("Baisse ↓",num(c.down)):stat("Tâches",d.steps.length)}</div>
       ${c?`<div class="resultSplit"><div class="panel"><div class="row spread"><h2>Expression différentielle</h2><button class="flat" data-tab="genes">Voir le tableau</button></div>
         <p>${esc(stats.method||"DESeq2")} · ${esc(stats.design)}</p>
-        ${table(["Gène","log2FC","p ajustée"],c.top.slice(0,5).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),fmt(r.padj)])).join(""))}</div>
+        ${table(["Gène","log2FC","p ajustée"],c.top.slice(0,5).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),adjusted(r.padj)])).join(""))}</div>
         <div class="panel"><div class="row spread"><h2>Volcano plot</h2><button data-tab="plots" class="flat">Voir les figures</button></div><p>${esc(c.label)}</p><figure data-figure="volcano-${contrast}"></figure></div></div>`:""}
       ${tabs.functional?`<button class="functionalJump" data-tab="functional">${sym("chart")} Explorer les voies et les gènes ${sym("forward")}</button>`:""}
-      ${c?.enrichment?.length?`<div class="panel"><h2>Enrichissement · ${esc(s.collection)}</h2>${table(["Ensemble","Taille","Retenus","p ajustée"],c.enrichment.map(r=>tr([esc(r.term),r.size,r.hits,fmt(r.padj)])).join(""))}</div>`:""}
+      ${c?.enrichment?.length?`<div class="panel"><h2>Enrichissement · ${esc(s.collection)}</h2>${table(["Ensemble","Taille","Retenus","p ajustée"],c.enrichment.map(r=>tr([esc(r.term),r.size,r.hits,adjusted(r.padj)])).join(""))}</div>`:""}
       ${extraTables(stats,c,metric)}
       ${al?`<div class="panel"><h2>Alignement STAR</h2>${table(["Échantillon","Unité","Entrées","Uniques","Multiples","Sans alignement"],Object.entries(al).map(([k,a])=>tr([esc(run.samples[k]),a.unit==="pairs"?"paires":"lectures",num(a.input),num(a.unique),num(a.multiple),num(a.unmapped)])).join(""))}</div>`:""}
       <div class="panel"><h2>Échantillons</h2>${table(["Clé","Identifiant",stats?"Comptages":"Lectures après fastp"],Object.entries(run.samples).map(([key,name],i)=>{
@@ -549,20 +584,34 @@ function renderJob(){
     };$("#fileFilter").oninput()
   }
 }
+function adjusted(v){return v==null||v===""||v==="NA"?"—":esc(threshold(v))}
 function fmt(v){return v==null||v==="NA"?"—":Number(v).toPrecision(4)}
 function renderGenes(body,c){
   const route=`/api/jobs/${job.id}/genes`,study=selected;
   const top=(c.top||[]).map(r=>r.symbol&&r.symbol!=="NA"?r.symbol:r.gene_id);
   const pins=resultState.pins||[];
+  const checked=geneChecks.get(contrast)||new Map();
+  geneChecks.set(contrast,checked);
+  const columns={gene_id:"Gène",symbol:"Symbole",biotype:"Biotype",baseMean:"Moyenne",log2FoldChange:"log2FC",pvalue:"p",padj:"p ajustée"};
+  const sortParams=()=>({contrast,sort:geneFilters.sort||"",descending:!!geneFilters.descending});
   body.innerHTML=`<section class="panel">
     <div class="row spread geneSearch">
       <input id="search" type="search" placeholder="Identifiant ou symbole…" aria-label="Recherche de gène">
       <button id="saveMatches" class="primary" disabled>${download} TSV filtré</button>
       ${dl("results/analysis/DEG-"+contrast+".tsv","TSV complet")}
     </div>
+    <div class="row geneFilters">
+      <label><input id="significantOnly" type="checkbox"> p ajustée &lt; ${threshold(job.options.alpha)}</label>
+      <small id="exactHint">${say("Identifiant exact","Exact ID")}</small>
+      <button class="flat" id="resetGenes">${say("Réinitialiser les filtres","Reset filters")}</button>
+    </div>
+    <div class="row geneActions">
+      <button id="saveSelection" disabled></button><button class="flat" id="clearSelection">${say("Décocher tout","Clear selection")}</button>
+      <small>${say("Sélection conservée entre les pages et les filtres de ce contraste.","Selection includes all pages and filters for this contrast.")}</small>
+    </div>
     <div class="row geneSource">${select("geneScope","Sélection pour STRING",{
-      filter:"Résultats filtrés",top:"Premiers gènes du contraste ("+top.length+")",pins:"Épinglés dans l’atelier ("+pins.length+")"
-    },geneSearch?"filter":"top")}
+      checked:say("Lignes cochées","Checked rows"),filter:"Résultats filtrés",top:"Premiers gènes du contraste ("+top.length+")",pins:"Épinglés dans l’atelier ("+pins.length+")"
+    },checked.size?"checked":geneSearch||geneFilters.significant?"filter":"top")}
       <button id="stringFromGenes" disabled>Préparer STRING</button>
       <small id="selectionInfo" role="status"></small>
     </div>
@@ -572,7 +621,14 @@ function renderGenes(body,c){
   full.classList.remove("primary");
   let queryId=0,timer,filtered;
   function selection(){
-    const ids={filter:filtered,top,pins}[scope.value];
+    const ids={filter:filtered,top,pins,checked:[...checked.values()]}[scope.value];
+    $("#saveSelection").innerHTML=download+say(" TSV sélection"," Selected TSV")+" · "+num(checked.size);
+    $("#saveSelection").disabled=$("#clearSelection").disabled=!checked.size;
+    const all=$("#checkPage"),checks=box.querySelectorAll("[data-index]");
+    if(all){
+      const count=[...checks].filter(el=>el.checked).length;
+      all.indeterminate=count>0&&count<checks.length;all.checked=count===checks.length
+    }
     const unique=[...new Set(ids)];
     send.disabled=!ids||unique.length<2||unique.length>100;
     $("#selectionInfo").textContent=(!ids?"Plus de 100":num(unique.length))+
@@ -580,14 +636,58 @@ function renderGenes(body,c){
     send.onclick=()=>showResources("string",unique.join(" "),study)
   }
   scope.onchange=selection;
-  function load(delay=0){
+  $("#saveSelection").onclick=()=>save("oakley-selected.tsv",route+"/file?"+new URLSearchParams(sortParams()),[...checked.keys()]).catch(e=>toast(e.message));
+  $("#clearSelection").onclick=()=>{
+    checked.clear();box.querySelectorAll("[data-index]").forEach(el=>el.checked=false);selection()
+  };
+  const significant=$("#significantOnly");
+  significant.checked=!!geneFilters.significant;
+  significant.onchange=()=>{geneFilters.significant=significant.checked;offset=0;scope.value="filter";rememberResults();load()};
+  $("#resetGenes").onclick=()=>{
+    field.value=geneSearch="";offset=0;geneFilters={};significant.checked=false;rememberResults();load()
+  };
+  function renderTable(data){
+    const headers=Object.entries(columns).map(([key,title])=>{
+      const active=key===geneFilters.sort;
+      const direction=geneFilters.descending?"descending":"ascending";
+      return `<th scope="col" aria-sort="${active?direction:"none"}"><button data-sort="${key}">${title} ${active?(geneFilters.descending?"↓":"↑"):"↕"}</button></th>`
+    }).join("");
+    const rows=data.rows.map((r,i)=>{
+      const index=data.indices[i];
+      const check=`<input type="checkbox" data-index="${index}" aria-label="${esc(r.gene_id)} · ${index}" ${checked.has(index)?"checked":""}>`;
+      return tr([check,esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),adjusted(r.padj)])
+    }).join("");
+    return `<div class="scroll"><table><thead><tr><th><input type="checkbox" id="checkPage" aria-label="${say("Cocher cette page","Select this page")}"></th>${headers}</tr></thead><tbody>${rows}</tbody></table></div>`
+  }
+  function bindTable(data){
+    function change(input){
+      const i=Number(input.dataset.index),r=data.rows[data.indices.indexOf(i)];
+      if(input.checked)checked.set(i,r.symbol&&r.symbol!=="NA"?r.symbol:r.gene_id);
+      else checked.delete(i);
+      scope.value="checked"
+    }
+    const checks=box.querySelectorAll("[data-index]");
+    checks.forEach(el=>el.onchange=()=>{change(el);selection()});
+    $("#checkPage").onchange=e=>{
+      checks.forEach(el=>{el.checked=e.target.checked;change(el)});selection()
+    };
+    box.querySelectorAll("[data-sort]").forEach(el=>el.onclick=()=>{
+      const key=el.dataset.sort,same=key===geneFilters.sort;
+      geneFilters.sort=same&&geneFilters.descending?"":key;
+      geneFilters.descending=same&&!!geneFilters.sort;
+      offset=0;rememberResults();load(0,key)
+    });
+    selection()
+  }
+  function load(delay=0,focusKey=""){
+    $("#exactHint").hidden=!geneFilters.exact;
     const stamp=++queryId;
     clearTimeout(timer);
     saveMatches.disabled=true;saveMatches.textContent="TSV filtré";
     filtered=[];selection();
     box.setAttribute("aria-busy","true");box.innerHTML="<p>Recherche des gènes…</p>";
     timer=setTimeout(async()=>{
-      const params=new URLSearchParams({contrast,search:field.value.trim()});
+      const params=new URLSearchParams({...sortParams(),search:field.value.trim(),significant:significant.checked,exact:!!geneFilters.exact});
       if(!box.isConnected)return;
       try{
         const data=await api(`${route}?${params}&offset=${offset}`);
@@ -595,10 +695,12 @@ function renderGenes(body,c){
         filtered=data.identifiers;selection();
         full.innerHTML=download+" TSV complet · "+num(data.all);
         saveMatches.innerHTML=download+" TSV filtré · "+num(data.total);
-        saveMatches.disabled=!data.total||!field.value.trim();
-        saveMatches.onclick=()=>save("oakley-genes.tsv",route+"/file?"+params);
+        saveMatches.disabled=!data.total;
+        saveMatches.onclick=()=>save("oakley-genes.tsv",route+"/file?"+params).catch(e=>toast(e.message));
         box.innerHTML=`<div class="row spread section"><small>${num(data.total)} résultat${data.total===1?"":"s"} · ${data.total?offset+1:0} à ${offset+data.rows.length}</small><div class="tools"><button id="prev" aria-label="Page précédente" ${offset===0?"disabled":""}>←</button><button id="next" aria-label="Page suivante" ${offset+50>=data.total?"disabled":""}>→</button></div></div>`+
-          (data.total?table(["Gène","Symbole","Biotype","Moyenne","log2FC","p","p ajustée"],data.rows.map(r=>tr([esc(r.gene_id),esc(r.symbol||"—"),esc(r.biotype||"—"),fmt(r.baseMean),fmt(r.log2FoldChange),fmt(r.pvalue),fmt(r.padj)])).join("")):note("Aucun gène trouvé. Effacez la recherche ou vérifiez l’identifiant."));
+          (data.total?renderTable(data):note("Aucun gène trouvé. Effacez la recherche ou vérifiez l’identifiant."));
+        if(data.rows.length)bindTable(data);
+        if(focusKey)box.querySelector(`[data-sort="${focusKey}"]`)?.focus({preventScroll:true});
         $("#prev").onclick=()=>{offset-=50;rememberResults();load()};
         $("#next").onclick=()=>{offset+=50;rememberResults();load()}
       }catch(e){
@@ -608,7 +710,7 @@ function renderGenes(body,c){
   }
   field.value=geneSearch;
   field.oninput=()=>{
-    geneSearch=field.value;offset=0;scope.value="filter";rememberResults();load(160)
+    geneSearch=field.value;geneFilters.exact=false;offset=0;scope.value="filter";rememberResults();load(160)
   };
   load()
 }
@@ -625,8 +727,17 @@ document.addEventListener("click",async ev=>{
       else if(["help","examples"].includes(origin))showInfo(origin);
       else await library(origin==="history",filter,true)
     }
+    if(el.id==="resumeRun"){
+      el.disabled=true;
+      try{
+        const {id}=await api("/api/jobs/"+job.id+"/resume",{});
+        monitor.track(id);if(el.isConnected)await openJob(id)
+      }finally{el.disabled=false}
+    }
     if(el.id==="new")newStudy();
     if(d.project)await library(false,d.project);
+    if(d.nav==="preferences"){await showSettings();return}
+    if(d.nav==="workflows"){await nativeFiles.open();return}
     if(d.nav==="resources"){await showResources();return}
     if(d.nav){if(["examples","help"].includes(d.nav))showInfo(d.nav);else await library(d.nav==="history")}
     if(d.study){
@@ -670,6 +781,10 @@ async function openLibrary(){
     $("#help").disabled=false
   }catch(e){
     page.setAttribute("aria-busy","false");
+    if(e.session){
+      page.innerHTML=note(say("Session expirée. Fermez cet onglet puis relancez Oakley depuis le lanceur local pour retrouver votre bibliothèque.","Session expired. Close this tab and reopen Oakley from the local launcher to access your library."),"warn");
+      return
+    }
     page.innerHTML=note("Ouverture de la bibliothèque impossible. "+e.message,"warn")+
       '<button id="retryLibrary">Réessayer</button>';
     $("#retryLibrary").onclick=()=>{$("#retryLibrary").disabled=true;openLibrary()}

@@ -60,8 +60,37 @@ def execute(module, output, manifest, entries, labels, params, env, versions, co
     run.update(workflow=module, **metadata)
     record = output / "run.json"
     record.write_text(json.dumps(run, indent=2))
+    inputs = staged_files(output)
+    (output / "checkpoint.json").write_text(json.dumps(inputs))
+    run_engine(output, run, params, env, collect_reports)
+
+
+def staged_files(output):
+    from .extensions import digest
+    names = ("params.json", "manifest.oakley.json", "design.json", "annotation.tsv",
+             "sets.gmt", "bins.tsv", "bins.saf", "tx2gene.tsv")
+    paths = [output / n for n in names]
+    paths.extend((output/"inputs").glob("*"))
+    if (output/"design.json").exists():
+        params = json.loads((output/"params.json").read_text())
+        if params["source_kind"] == "matrix":
+            paths.append(output/"counts.tsv")
+        if (output/"exons.tsv").is_symlink():
+            paths.append(output/"exons.tsv")
+    return {str(p.relative_to(output)): digest(p) for p in paths if p.is_file()}
+
+
+def run_engine(output, run, params, env, collect_reports, resume=False):
+    module = run["workflow"]
+    record = output/"run.json"
     command = [str(NEXTFLOW), "run", str(ROOT / "workflows" / module / "main.nf"),
                "-params-file", "params.json", "-with-trace", "trace.tsv"]
+    if resume:
+        command.append("-resume")
+        for name in ("workflow.log", "trace.tsv", "statistics.tsv"):
+            previous = output / name
+            if previous.exists():
+                previous.rename(output / f"{name}.{run['attempt']-1}")
     try:
         with (output / "workflow.log").open("w") as log:
             if module == "bulk":

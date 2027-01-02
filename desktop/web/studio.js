@@ -26,11 +26,12 @@ const studio=(()=>{
     if(new Blob([text]).size>8000000)throw Error("Export supérieur à 8 Mo. Réduisez la sélection.");
     if(bridge){
       const path=await bridge.postMessage({action:"export",name,text});
-      if(path)toast("Fichier enregistré dans "+path)
+      if(path)toast("Fichier enregistré dans "+path);
+      return Boolean(path)
     }else{
       const a=document.createElement("a");
-      a.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
-      a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+      a.href=URL.createObjectURL(new Blob([text],{type:name==="Snakefile"?"application/octet-stream":"text/plain;charset=utf-8"}));
+      a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);return true
     }
   }
   function setField(field,path){
@@ -71,13 +72,12 @@ const studio=(()=>{
     })
   }
   function inputs(src){
+    if(!bridge)$("#inputs").insertAdjacentHTML("afterbegin",`<p class="pathHelp">${say("Collez le chemin absolu du fichier ou du dossier. Dans le Finder, utilisez ⌥⌘C. Sous WSL, indiquez le chemin Linux.","Paste the absolute file or folder path. Use ⌥⌘C in Finder. In WSL use the Linux path.")}</p>`);
     if(src==="bam")return;
-    $("#inputs").insertAdjacentHTML("afterbegin",`<div class="dropHint row spread"><span>${bridge?"Déposez vos fichiers depuis le Finder":"Sélectionnez les fichiers locaux"}<small>${src==="matrix"?"CSV · TSV":"CSV · FASTA · GTF · GFF3"}</small></span><button id="sheet">${sym("matrix")} Éditer le CSV</button></div>`);
+    $("#inputs").insertAdjacentHTML("afterbegin",`<div class="dropHint row spread"><span>${bridge?"Déposez vos fichiers depuis le Finder":"Chemins des fichiers locaux"}<small>${src==="matrix"?"CSV · TSV":"CSV · FASTA · GTF · GFF3"}</small></span><button id="sheet">${sym("matrix")} Éditer le CSV</button></div>`);
     $("#sheet").onclick=safely(()=>sheet(src));
-    for(const button of document.querySelectorAll("#inputs [data-pick]")){
-      if(button.dataset.folder==="yes")continue;
-      const key=button.dataset.pick,field=$("#"+key);
-      if(!field)continue;
+    for(const field of document.querySelectorAll('#inputs [data-path="file"]')){
+      const button=field.parentElement.querySelector("[data-pick]")||field;
       const show=document.createElement("button");
       show.textContent="Aperçu";
       show.onclick=safely(async()=>{
@@ -88,6 +88,7 @@ const studio=(()=>{
     }
   }
   function pipelineTarget(){
+    if($("#nativeDrop"))return $("#nativeDrop");
     const pane=$("#pane-pipeline");
     if(!pane||pane.hidden)return null;
     const modal=$("dialog[open]");
@@ -110,7 +111,7 @@ const studio=(()=>{
     window.oakleyDrag(false);
     const target=pipelineTarget();
     if(target){
-      const file=paths.length===1&&documentData?documentData:{error:"Déposez un seul fichier JSON de pipeline Oakley."};
+      const file=paths.length===1&&documentData?documentData:{error:"Déposez un seul fichier JSON, .nf, .smk ou Snakefile."};
       return target.importPipeline(file)
     }
     const entry=$("#entry"),stamp=epoch,source=$("#inputs")?.firstElementChild;
@@ -165,7 +166,7 @@ const studio=(()=>{
     if(!fileDrag(e))return;
     e.preventDefault();window.oakleyDrag(false);
     const target=pipelineTarget(),files=e.dataTransfer.files;
-    if(target)target.importPipeline(files.length===1?files[0]:{error:"Déposez un seul modèle JSON."});
+    if(target)target.importPipeline(files.length===1?files[0]:{error:"Déposez un seul pipeline."});
     else toast("Le navigateur masque les chemins locaux. Utilisez l’application Mac ou saisissez les chemins dans les champs.")
   });
 
@@ -194,12 +195,22 @@ const studio=(()=>{
           const file=await source;
           if(!file){message.textContent="";return}
           if(file.error)throw Error(file.error);
-          if(!/\.json$/i.test(file.name))throw Error("Choisissez un fichier .json exporté par Oakley.");
-          if(file.size>65536)throw Error("Modèle supérieur à 64 Kio.");
-          const text=typeof file.text==="function"?await file.text():file.text;
           let data;
-          try{data=JSON.parse(text.replace(/^\uFEFF/,""))}
-          catch{throw Error("JSON illisible. Vérifiez le contenu du fichier.")}
+          if(!/\.json$/i.test(file.name)){
+            const script=await nativeFiles.read(file);
+            const checked=await api("/api/native/inspect",script);
+            if(zone!==pipelineTarget())return;
+            if(!checked.options){
+              if(modal.open)modal.close();
+              await nativeFiles.open(script);return
+            }
+            data={schema:"oakley.pipeline/1",options:checked.options}
+          }else{
+            if(file.size>65536)throw Error("Modèle supérieur à 64 Kio.");
+            const text=await nativeFiles.decode(file);
+            try{data=JSON.parse(text.replace(/^\uFEFF/,""))}
+            catch{throw Error("JSON illisible. Vérifiez le contenu du fichier.")}
+          }
           if(data?.schema!=="oakley.pipeline/1"||!data.options?.pipeline)
             throw Error("Modèle de pipeline Oakley attendu. Les copies d’expérience s’ouvrent dans Stockage local.");
           if(zone!==pipelineTarget())return;
@@ -223,7 +234,7 @@ const studio=(()=>{
           return
         }
         const file=document.createElement("input");
-        file.type="file";file.accept=".json,application/json";file.hidden=true;
+        file.type="file";file.hidden=true;
         zone.querySelector('input[type="file"]')?.remove();
         zone.append(file);
         file.onchange=()=>{const chosen=file.files[0];file.remove();if(chosen)load(chosen)};
@@ -237,7 +248,10 @@ const studio=(()=>{
       button.onclick=async()=>{
         try{
           const checked=await api(url+"model",payload());
-          await downloadText("oakley-pipeline.json",JSON.stringify(checked,null,2))
+          const engine=$("#planFormat").value;
+          if(engine==="json")return await downloadText("oakley-pipeline.json",JSON.stringify(checked,null,2));
+          const file=await api("/api/native/export/"+engine,checked.options);
+          await downloadText(file.name,file.text)
         }catch(e){if(button.isConnected&&modal.open)$("#dialogError").innerHTML=note(e.message||e,"warn")}
       }
     }
@@ -264,7 +278,7 @@ const studio=(()=>{
       if(!file)return;
       if(file.error)throw Error(file.error);
       if(file.size>8000000)throw Error("Fichier supérieur à 8 Mo.");
-      const text=typeof file.text==="function"?await file.text():file.text;
+      const text=await nativeFiles.decode(file);
       const data=JSON.parse(text.replace(/^\uFEFF/,""));
       if(data?.format!=="oakley.experiment/1")throw Error("Copie d’expérience attendue. Les modèles s’ouvrent dans Pipeline.");
       const restored=await api("/api/studio/restore",data);
@@ -415,7 +429,13 @@ const studio=(()=>{
       resultState.pins=[...list];rememberResults();pins();
       $("#bookmark").textContent=list.has(plotted)?"Désépingler":"Épingler"
     };
-    pins();if(top)draw();else key.oninput();
+    const missing=["results/design.json","results/analysis/normalized.tsv"].filter(name=>!detail.files.some(f=>f.name===name));
+    if(missing.length){
+      output.innerHTML=note(say("Expression par groupe indisponible. Fichiers absents de cette archive","Group expression unavailable. Files missing from this archive")+" · "+missing.join(", "),"warn");
+      key.disabled=$("#showExpression").disabled=$("#bookmark").disabled=true
+    }else{
+      pins();if(top)draw();else key.oninput()
+    }
     if($("#projection"))projection(stats);
     $("#compareBox").oninput=e=>{if(!e.target.closest("#compared")){comparisonRevision++;$("#compared").replaceChildren()}};
     $("#compareRuns").onclick=safely(async()=>{
@@ -440,11 +460,11 @@ const studio=(()=>{
         <p>Avant diffusion, relisez les identifiants, les commentaires et la provenance. Imprimez le HTML pour obtenir un PDF.</p><button class="primary" id="exportCustom">${download} Télécharger le rapport HTML</button>`);
       $("#exportCustom").onclick=safely(async()=>{
         const intro=`<p>${esc(value("author"))} · ${esc(value("institute"))}</p><p>${esc(study.organism)} · ${esc(c.label)}</p>
-          <h2>Résultats</h2><p>${num(c.tested)} gènes avec p ajustée. Au seuil de ${config.alpha}, ${num(c.up)} en hausse et ${num(c.down)} en baisse.</p>`;
+          <h2>Résultats</h2><p>${num(c.tested)} gènes avec p ajustée. Au seuil de ${threshold(config.alpha)}, ${num(c.up)} en hausse et ${num(c.down)} en baisse.</p>`;
         const methods=$("#methods").checked?`<h2>Méthodes</h2><p>${esc(stats.method||"DESeq2")} · ${esc(stats.design)} · ${esc(study.provenance)}</p>
           <p>${esc(study.genome_version)} ${esc(study.annotation_version)}</p><p>${esc(JSON.stringify(detail.run?.versions))}</p>
           <p>${esc(JSON.stringify(config))}</p>`:"";
-        const genes=$("#topTable").checked?table(["Gène","log₂FC","p ajustée"],(c.top||[]).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),fmt(r.padj)])).join("")):"";
+        const genes=$("#topTable").checked?table(["Gène","log₂FC","p ajustée"],(c.top||[]).map(r=>tr([esc(r.gene_id),fmt(r.log2FoldChange),adjusted(r.padj)])).join("")):"";
         const warnings=[...new Set([detail.run?.warnings,stats.warnings].flat().filter(Boolean))];
         const appendix=warnings.map(x=>`<p>${esc(x)}</p>`).join("")+`<p>Commentaires · ${esc(value("comments"))}</p><small>Exécution ${id} · contraste ${idx} · analysis/DEG-${idx}.tsv</small>`;
         let plots=$("#includePlot")?.checked?chart:"";

@@ -14,19 +14,38 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import plans, functional
-from .bulk import Study, prepare, validate_design, local, matrix_copy
+from .bulk import Study, Options, prepare, validate_design, local, matrix_copy
 from .models import Metadata, Sample
 from .workflow import ROOT
 
-HOME = Path(os.environ.get("OAKLEY_HOME", ROOT / ".oakley/library")).resolve()
+BASE = Path(os.environ.get("OAKLEY_HOME", ROOT / ".oakley/library")).resolve()
+def selected_library():
+    marker=BASE/".active"
+    if marker.is_file():
+        key=marker.read_text().strip()
+        if len(key)==32 and all(ch in "0123456789abcdef" for ch in key):
+            location=BASE/"restored"/key
+            if (location/"history.sqlite").is_file() and location.resolve()==location:
+                return location
+    return BASE
+
+
+HOME = selected_library()
 RUNS = HOME / "runs"
 ACTIVE = ("queued", "running", "cancelling")
 
 
 @contextmanager
 def db():
-    HOME.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(HOME/"history.sqlite", timeout=15)
+    HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
+    path=HOME/"history.sqlite"
+    # Set permissions at creation, never modify permissions on existing libraries.
+    if not path.exists():
+        try:
+            os.close(os.open(path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600))
+        except FileExistsError:
+            pass
+    conn = sqlite3.connect(path, timeout=15)
     conn.row_factory = sqlite3.Row
     try:
         with conn:
@@ -36,7 +55,8 @@ def db():
 
 
 def init():
-    RUNS.mkdir(parents=True,exist_ok=True)
+    HOME.mkdir(mode=0o700,parents=True,exist_ok=True)
+    RUNS.mkdir(mode=0o700,parents=True,exist_ok=True)
     with db() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS studies(
@@ -58,15 +78,44 @@ def init():
         """)
         if "started" not in {r["name"] for r in c.execute("PRAGMA table_info(jobs)")}:
             c.execute("ALTER TABLE jobs ADD COLUMN started REAL")
-        for r in c.execute("SELECT id,pid,created FROM jobs WHERE status IN (?,?,?)", ACTIVE):
-            if time.time()-r["created"] < 15:
+        interrupted=[]
+        for r in c.execute("SELECT id,pid,COALESCE(updated,created,0) AS updated,status FROM jobs WHERE status IN (?,?,?)", ACTIVE):
+            if time.time()-r["updated"] < 15:
                 continue
             try:
                 if not r["pid"]:
                     raise ProcessLookupError
                 os.kill(r["pid"],0)
             except ProcessLookupError:
-                c.execute("UPDATE jobs SET status='failed',error='Exécuteur interrompu' WHERE id=?",(r["id"],))
+                folder=RUNS/r["id"]
+                if r["status"]=="running" and (folder/"bulk.pid").is_file():
+                    try:
+                        pid=int((folder/"bulk.pid").read_text())
+                        if pid>0:
+                            os.kill(pid,0)
+                            continue
+                    except (OSError,ValueError):
+                        pass
+                changed=c.execute("UPDATE jobs SET status='failed',error='Exécuteur interrompu' WHERE id=? AND status=?",
+                                  (r["id"],r["status"]))
+                if changed.rowcount and r["status"]=="running" and can_resume(folder):
+                    interrupted.append(r["id"])
+    if interrupted:
+        threading.Thread(target=recover,args=(interrupted,),daemon=True).start()
+
+
+def recover(keys):
+    for key in keys:
+        marker=RUNS/key/".auto-resumed"
+        try:
+            marker.touch(exist_ok=False)
+            resume(key)
+        except FileExistsError:
+            continue
+        except (OSError,ValueError) as exc:
+            with db() as c:
+                c.execute("UPDATE jobs SET error=? WHERE id=? AND status='failed'",
+                          ("Reprise impossible · "+str(exc),key))
 
 
 def review(study):
@@ -85,6 +134,8 @@ def create(study, expected=None, parent_id=None):
     _, plan = review(study)
     if expected is not None and plans.signature(plan) != expected:
         raise ValueError(plans.CHANGED)
+    # Optional resources are chosen after the sample review.
+    plan["resource_hashes"] = plans.resources(study)
     key = uuid.uuid4().hex
     with db() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -177,7 +228,7 @@ def save_template(name, options):
     return key
 
 
-def check_run(study_id, options):
+def check_run(study_id, options, *, verify_inputs=True):
     with db() as c:
         found=c.execute("""SELECT s.spec, v.* FROM studies s
             LEFT JOIN study_versions v ON v.study_id=s.id WHERE s.id=?""",(study_id,)).fetchone()
@@ -189,8 +240,10 @@ def check_run(study_id, options):
                         parent_id=found["parent_id"], plan=json.loads(found["plan"]))
     study = Study.model_validate_json(found["spec"])
     plans.verify(study, revision)
-    if study.source == "matrix" and plans.matrix_hash(revision) != plans.digest(local(study.matrix)):
-        raise ValueError(plans.CHANGED)
+    if verify_inputs:
+        plans.verify_files(revision["plan"])
+        if study.source == "matrix" and plans.matrix_hash(revision) != plans.digest(local(study.matrix)):
+            raise ValueError(plans.CHANGED)
     warnings = []
     if options.pipeline:
         options.pipeline.check(options.mode, options.preprocess)
@@ -215,10 +268,37 @@ def launch(study_id,options):
         (folder/"job.json").write_text(json.dumps(request,indent=2))
         c.execute("INSERT INTO jobs(id,study_id,created,updated,status,options,error,pid) VALUES(?,?,?,?,?,?,?,?)",
                   (key,study_id,time.time(),time.time(),"queued",options.model_dump_json(),None,None))
+    return spawn(key)
+
+
+def can_resume(folder):
+    return all((folder/"results"/f).is_file() for f in ("run.json","params.json","checkpoint.json"))
+
+
+def resume(key):
+    with db() as c:
+        row = c.execute("SELECT study_id,options FROM jobs WHERE id=? AND status IN ('failed','cancelled')", (key,)).fetchone()
+    if not row or not can_resume(RUNS/key):
+        raise ValueError("Aucun point de reprise disponible.")
+    spec, revision, _ = check_run(row["study_id"], Options.model_validate_json(row["options"]))
+    prior = json.loads((RUNS/key/"job.json").read_text())
+    if spec != prior["study"] or revision != prior["revision"]:
+        raise ValueError("Cette version a changé.")
+    with db() as c:
+        changed = c.execute("""UPDATE jobs SET status='queued', started=NULL, error=NULL, pid=NULL,
+            updated=? WHERE id=? AND status IN ('failed','cancelled')""", (time.time(),key))
+        if not changed.rowcount:
+            raise ValueError("Reprise déjà en cours.")
+    return spawn(key, True)
+
+
+def spawn(key, retry=False):
+    folder=RUNS/key
     env={k:v for k,v in os.environ.items() if k!="OAKLEY_TOKEN"}
+    env["OAKLEY_HOME"]=str(HOME)
     try:
-        with (folder/"runner.log").open("w") as log:
-            worker=subprocess.Popen([sys.executable,"-u","-m","oakley.jobs",key],cwd=ROOT,
+        with (folder/"runner.log").open("a") as log:
+            worker=subprocess.Popen([sys.executable,"-u","-m","oakley.jobs",key,*(["--resume"] if retry else [])],cwd=ROOT,
                 env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         threading.Thread(target=worker.wait,daemon=True).start()
         with db() as c:
@@ -240,11 +320,11 @@ def tail(path):
 def next_in_queue(key):
     # A worker may have disappeared while the app was open. Skip stale PIDs.
     with db() as c:
-        rows = c.execute("SELECT id,pid,created FROM jobs WHERE status='queued' ORDER BY created,id").fetchall()
+        rows = c.execute("SELECT id,pid,COALESCE(updated,created,0) AS updated FROM jobs WHERE status='queued' ORDER BY created,id").fetchall()
         for row in rows:
             if row["id"] == key:
                 return True
-            if time.time() - row["created"] < 15:
+            if time.time() - row["updated"] < 15:
                 return False
             try:
                 if not row["pid"]:
@@ -271,7 +351,7 @@ def record_host(folder):
         pass
 
 
-def work(key):
+def work(key, retry=False):
     from .report import generate, print_pdf
     folder=RUNS/key
     with (HOME/"machine.lock").open("a") as lock:
@@ -288,8 +368,9 @@ def work(key):
         if status(key)!="running":
             return
         print("Démarrage du moteur local",flush=True)
-        child=subprocess.Popen([sys.executable,"-u","-m","oakley.bulk",str(folder/"job.json"),str(folder)],
+        child=subprocess.Popen([sys.executable,"-u","-m","oakley.bulk",str(folder/"job.json"),str(folder),*(["--resume"] if retry else [])],
                                start_new_session=True,cwd=ROOT)
+        (folder/"bulk.pid").write_text(str(child.pid))
         sample_at = 0
         while child.poll() is None:
             if time.monotonic() >= sample_at:
@@ -328,7 +409,7 @@ def work(key):
 
 if __name__=="__main__":
     try:
-        work(sys.argv[1])
+        work(sys.argv[1], "--resume" in sys.argv[2:])
     except Exception as exc:
         mark(sys.argv[1],"failed",str(exc))
         raise

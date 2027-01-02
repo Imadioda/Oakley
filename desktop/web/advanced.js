@@ -289,7 +289,14 @@ function interactivePlot(el,svg){
   }
   apply();
   palette.onchange=()=>{apply();rememberPlot()};
-  if(only)only.onchange=palette.onchange;
+  if(only){
+    only.onchange=palette.onchange;
+    const show=document.createElement("button");
+    show.className="flat";show.id="viewHits";
+    show.textContent=say("Voir les lignes sous le seuil","View rows below threshold");
+    show.onclick=()=>showGeneMatches("",true);
+    tools.querySelector("output").before(show)
+  }
   slider.oninput=()=>{svg.style.maxWidth="none";svg.style.width=slider.value+"%";rememberPlot()};
   tools.querySelector("button").onclick=()=>{slider.value=100;palette.selectedIndex=0;if(only)only.checked=false;apply();rememberPlot()};
   svg.onmouseover=event=>{
@@ -298,6 +305,6 @@ function interactivePlot(el,svg){
   };
   if(volcano)svg.onclick=event=>{
     const gene=event.target.closest("circle")?.querySelector("title")?.textContent.split(" · log2FC ")[0];
-    if(gene){$('.tabs [data-tab="genes"]').click();$("#search").value=gene;$("#search").oninput()}
+    if(gene)showGeneMatches(gene,only.checked)
   }
 }

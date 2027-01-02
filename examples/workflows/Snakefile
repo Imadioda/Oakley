@@ -1,0 +1,4 @@
+# Oakley smoke test. Writes one file in the working directory.
+rule demo:
+    output: "result.txt"
+    shell: "echo Oakley > {output}"

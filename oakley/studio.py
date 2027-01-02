@@ -150,8 +150,8 @@ def estimate(spec, plan, options):
 
 
 @router.post("/api/studies/{key}/space")
-def space(key: str, options: Options):
-    spec, revision, warnings = jobs.check_run(key, options)
+def space(key: str, options: Options, launch:bool=False):
+    spec, revision, warnings = jobs.check_run(key, options, verify_inputs=not launch)
     return {**estimate(spec, revision["plan"], options), "warnings": warnings}
 
 
@@ -250,6 +250,8 @@ def diagnostics():
     version = (ROOT/".nextflow-version").read_text().strip()
     if not os.access(ROOT/".oakley/bin"/f"nextflow-{version}", os.X_OK):
         found["nextflow"] = None
+    from .interop import executable
+    found["snakemake"]=executable("snakemake")
     return found
 
 

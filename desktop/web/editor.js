@@ -12,8 +12,8 @@ function mountPipeline(item,options){
   const quantifiers={featureCounts:"STAR + featureCounts",Salmon:"Salmon + tximport"};
   if(!base.transcriptome)delete quantifiers.Salmon;
   root.innerHTML=`${archived?"":`<div id="pipelineDrop" class="planDrop">
-    <span>${sym("layers")} Déposez un pipeline JSON ici</span>
-    <button type="button" id="importPipeline">Importer JSON</button>
+    <span>${sym("layers")} JSON · Nextflow · Snakemake</span>
+    <button type="button" id="importPipeline">Importer</button>
     <small role="status"></small></div>`}<div class="pipelineLayout">
     <div class="flowCanvas">
       <div class="flowToolbar">${select("mode","Étape finale",allowed,options.mode)}
@@ -333,7 +333,7 @@ function mountPipeline(item,options){
     $("#launchIssue").replaceChildren();
     try{
       const data=payload();
-      const budget=await api(url+"space",data);
+      const budget=await studio.task("budget/"+item.id+(action==="launch"?"?launch=true":""),data);
       if(!root.isConnected||stamp!==revision)return;
       if(action==="launch"&&budget.free<budget.estimate&&diskOverride!==stamp){
         diskOverride=stamp;
@@ -341,7 +341,7 @@ function mountPipeline(item,options){
       }
       diskOverride=undefined;
       if(action==="launch")button.textContent="Envoi…";
-      const result=action==="launch"?await api(url+action,data):budget;
+      const result=action==="launch"?await studio.task("submit/"+item.id,data):budget;
       if(action==="launch")monitor.track(result.id);
       if(action==="launch"&&submittedDraft&&submittedDraft===drafts.get(draftKey)){
         drafts.put(draftKey,null);drafts.background()
@@ -369,11 +369,15 @@ function mountPipeline(item,options){
       <form id="saveModel" class="row"><input aria-label="Nom du modèle" id="modelName" required maxlength="80" placeholder="Nom du modèle">
       <button class="primary">Enregistrer</button></form>
       <div id="modelDrop" class="planDrop">
-        <span>Déposez un fichier .json ici</span>
-        <button type="button" id="importPlan">Importer JSON</button>
+        <span>JSON · Nextflow · Snakemake</span>
+        <button type="button" id="importPlan">Importer</button>
         <small role="status"></small>
       </div>
-      <button id="exportPlan" class="flat">${download} Exporter JSON</button>
+      <div class="row"><select id="planFormat" aria-label="Format d’export">
+        <option value="json">Oakley JSON</option><option value="nextflow">Nextflow · main.nf</option><option value="snakemake">Snakemake · Snakefile</option>
+      </select><button id="exportPlan" class="flat">${download} Exporter</button></div>
+      <small>Les exports natifs lancent le plan avec le moteur Oakley et OAKLEY_STUDY_ID.</small>
+      <p class="studyID">OAKLEY_STUDY_ID=<code>${esc(item.id)}</code></p>
       <h3>Mes modèles</h3><div id="modelList" class="catalog">Chargement…</div>
       <button id="resetModel" class="flat">${sym("reload")} Revenir au pipeline initial</button>`);
     connectModels();

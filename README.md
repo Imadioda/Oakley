@@ -2,6 +2,10 @@
 
 **Oakley is a macOS desktop app for bulk RNA-seq.** Start with raw reads, an existing Oakley alignment or a raw gene count matrix. Build a full analysis or stop at a selected stage. A local Nextflow runner executes the workflow in the background while you inspect results, review logs or prepare another experiment.
 
+**[Oakley 5.1 local preview · pre-release checklist (French)](docs/v5.1.md)** · Check the installation in Settings, protect unsaved workflow edits, inspect backup exclusions and open a volcano plot selection in the gene table. Sort columns, filter by the recorded adjusted p-value threshold and export checked rows across pages. This build is undergoing local testing.
+
+**[Oakley 5 preview · installation and test guide](docs/v5.md)** · Switch between English and French, follow the system appearance, run local Nextflow or Snakemake scripts and transfer your library.
+
 **[Oakley 4.0 · local analysis guide](docs/v4.md)** · Edit sample sheets, reuse JSON workflows, explore genes and pathways, compare up to four analyses and export standalone reports.
 
 **[Source release v4.0](https://github.com/Imadioda/Oakley/tree/v4.0)** · [Run progress](docs/usage.md#run-progress) · [Local drafts](docs/usage.md#local-drafts) · [Version history](CHANGELOG.md)
@@ -10,7 +14,7 @@
 
 ![Oakley visual editor showing a simulated factorial study with 24 samples, limma-voom settings and downstream analysis stages](docs/oakley-pipeline-v3.4.png)
 
-*The interface and reports are in French. This example uses synthetic data. A fresh installation starts with an empty experiment library.*
+*This screenshot shows the French interface. Choose English under Réglages. This example uses synthetic data. A fresh installation starts with an empty experiment library.*
 
 ## Comparing analyses in v4
 
@@ -85,6 +89,7 @@ flowchart LR
     API <--> DB[("SQLite history and templates")]
     API --> Worker["Background runner"]
     Worker --> NF["Nextflow DSL2"]
+    Worker --> Native["Standalone Nextflow or Snakemake script"]
     NF --> Files["Local analysis files"]
     Worker --> Report["HTML, SVG and optional PDF"]
     Report --> Files
@@ -94,6 +99,8 @@ flowchart LR
 The interface submits a job and immediately receives its ID. A separate worker runs the analysis. The local queue processes one job at a time, so you can inspect previous results while another analysis runs. Closing the window leaves a submitted job running. Reopen **Historique** to check progress, read logs or request cancellation. **Progression** distinguishes submitted work from confirmed starts and completions. CPU and memory readings cover the whole Mac.
 
 ## Build and run
+
+For the preview installer and experimental Linux or Windows via WSL2 launchers, see the [setup guide](docs/v5.md#installation). The manual macOS procedure follows.
 
 The tested environment is an Intel Mac running macOS Monterey 12.7.6 with 8 GiB of RAM. This is a source distribution. The build creates a locally signed `Oakley.app` that uses an external, prepared project directory.
 
@@ -106,6 +113,7 @@ git clone --branch main https://github.com/Imadioda/Oakley.git
 cd Oakley
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
+./scripts/setup_snakemake.sh
 LC_ALL=en_US.UTF-8 Rscript --vanilla scripts/setup_stats.R
 ./scripts/build_mac.sh
 open Oakley.app
@@ -113,7 +121,7 @@ open Oakley.app
 
 For the optional transcript quantification route, follow the [Salmon setup instructions](docs/extended-analysis.md#setup). Automatic PDF rendering uses Chrome or Chromium.
 
-The scripts prepare the Python environment, verify the pinned Nextflow download, generate both synthetic examples, install MultiQC separately and set up the R analysis packages. Open the app once next to the prepared project before moving the launcher. Oakley remembers the engine folder on this Mac. If it is unavailable, choose your trusted prepared checkout when prompted. Hold Option at launch to select another engine. Keep the checkout and its local library in place. Copying the launcher alone does not install the dependencies on a new Mac.
+The scripts prepare the Python environment, verify the pinned Nextflow download, generate both synthetic examples, install MultiQC separately and set up the R analysis packages. Open the app once next to the prepared project before moving the launcher. Oakley remembers the engine folder on this Mac. If it is unavailable, choose your trusted prepared checkout when prompted. Hold Option at launch to select another engine. Keep the checkout and its local library in place. The preview launcher offers a separate first-run installation when no prepared engine is found.
 
 New matrix revisions validate all rows and bind the raw TSV to the saved plan with SHA-256. To rerun an older matrix without a fingerprint, use **Créer une version**. Historical results stay readable. New automatic HTML and PDF reports omit technical file paths. Review sample IDs and free text before sharing. Keep `provenance-local.json`, older reports and the working directory private.
 
@@ -127,6 +135,7 @@ git switch main
 git pull --ff-only origin main
 ./scripts/setup.sh
 ./scripts/setup_qc.sh
+./scripts/setup_snakemake.sh
 LC_ALL=en_US.UTF-8 Rscript --vanilla scripts/setup_stats.R
 ./scripts/build_mac.sh
 open Oakley.app
@@ -158,10 +167,10 @@ For a public dataset, run the following command and reopen **Exemples**. **Matri
 
 ## Current limitations
 
-- **Built-in stages only.** The editor supports Oakley modules. It cannot import arbitrary Nextflow scripts. Required steps stay in dependency order. Drafts belong to one experiment version. Save a template to reuse settings across experiments.
-- **Validation has limits.** Oakley checks the metadata CSV against the saved plan. This check does not cover the contents of every FASTQ or count matrix. Some issues, including model rank and resource limits, can surface during execution.
+- **Visual editing.** The visual editor accepts Oakley plans and their generated adapters. Open independent scripts in Workflows. Only run code you trust. Required steps stay in dependency order. Drafts belong to one experiment version. Save a template to reuse settings across experiments.
+- **Validation has limits.** New plans bind metadata and input bytes to checksums. Existing versions retain their original checks. Fingerprints cannot validate biological assumptions. Some issues, including model rank and resource limits, can surface during execution.
 - **Review the outputs.** Inspect FastQC warnings and the MultiQC report even when a run completes. Large volcano plots may sample points outside the significance threshold. Use the numbered `analysis/DEG-*.tsv` tables for full gene lists.
-- **External services.** Resource downloads and STRING queries require a network connection. Check the organism and gene identifiers before consenting to a STRING query.
+- **External services.** Resource downloads, optional GitHub update checks and STRING queries require a network connection. Imported code can independently access the network. Check the organism and gene identifiers before consenting to a STRING query.
 
 ## Data and reproducibility
 

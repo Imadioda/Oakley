@@ -7,7 +7,7 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
-from . import functional
+from . import functional, geneview
 
 
 def esc(value):
@@ -69,10 +69,8 @@ def volcano_data(path, alpha):
     hits, background = [], []
     with path.open(encoding="utf-8-sig") as stream:
         for row in csv.DictReader(stream, delimiter="\t"):
-            if "NA" in (row["padj"], row["log2FoldChange"]):
-                continue
-            x, p = float(row["log2FoldChange"]), float(row["padj"])
-            if not (math.isfinite(x) and 0 <= p <= 1):
+            x, p = geneview.number(row["log2FoldChange"]), geneview.number(row["padj"])
+            if x is None or p is None or not 0 <= p <= 1:
                 continue
             (hits if p < alpha else background).append((row["gene_id"], x, p))
     total = len(hits) + len(background)
@@ -85,7 +83,7 @@ def volcano_data(path, alpha):
     for gene, x, p in reversed(hits + background):
         color = ("#ce5349" if x > 0 else "#2855aa") if p < alpha else "#a5b5c4"
         points.append((x, -math.log10(max(p, 1e-300)), color,
-                       f"{gene} · log2FC {x:.3g} · padj {p:.3g}", 2.8))
+                       f"{gene} · log2FC {x:.3g} · padj {p}", 2.8))
     svg = scatter(points, "log2 du rapport d’expression", "−log10(p ajustée)")
     label = f"{len(points)} points sur {total} gènes représentables, dont {len(hits)} significatifs"
     return svg.replace("<svg ", f'<svg data-total="{total}" data-hits="{len(hits)}" aria-label="{label}" ', 1), label
@@ -169,7 +167,7 @@ def generate(root):
         figure(f"volcano-{i}", item["label"], svg,
                f'{item["tested"]} gènes avec p ajustée. Au seuil {alpha}, {item["up"]} hausses (rouge) et {item["down"]} baisses (bleu). '
                f'{label}. Seuls les points hors seuil peuvent être échantillonnés.')
-        sections.append(table(["Gène","log2FC","p ajustée"],[[r["gene_id"],f'{r["log2FoldChange"]:.3g}',f'{r["padj"]:.3g}'] for r in item["top"][:12]]))
+        sections.append(table(["Gène","log2FC","p ajustée"],[[r["gene_id"],f'{r["log2FoldChange"]:.3g}',str(r["padj"])] for r in item["top"][:12]]))
         if item.get("enrichment"):
             sections.append("<h2>Surreprésentation</h2><p>"+esc(study["collection"])+" · Test hypergéométrique unilatéral, correction BH sur les ensembles représentés. Univers des gènes avec p ajustée. Les deux directions sont réunies.</p>"+table(
                 ["Ensemble","Taille","Gènes retenus","p ajustée"],[[r["term"],r["size"],r["hits"],f'{r["padj"]:.3g}'] for r in item["enrichment"]]))
@@ -269,3 +267,41 @@ def print_pdf(folder):
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+def private_summary(folder,language="fr"):
+    """Build from numerical aggregates only. Do not redact free text with regex."""
+    en=language=="en"
+    data=json.loads((folder/"job.json").read_text())
+    run=json.loads((folder/"results/run.json").read_text())
+    title="Pseudonymised summary" if en else "Synthèse pseudonymisée"
+    alpha=float(data["options"]["alpha"])
+    groups={}
+    def alias(value):
+        return groups.setdefault(value,f"G{len(groups)+1:02}")
+    samples=data["revision"]["plan"]["samples"]
+    rows=[(f"S{i:04}",alias(s["group"])) for i,s in enumerate(samples,1)]
+    body=table(["Sample","Group"] if en else ["Échantillon","Groupe"],rows)
+    contrasts=[]
+    for i,c in enumerate(data["study"]["contrasts"],1):
+        path=folder/"results/analysis"/f"DEG-{i}.tsv"
+        if not path.is_file():
+            continue
+        up=down=0
+        with path.open() as stream:
+            for row in csv.DictReader(stream,delimiter="\t"):
+                if geneview.significant(row,alpha):
+                    fc=float(row["log2FoldChange"])
+                    up+=fc>0
+                    down+=fc<0
+        contrasts.append([alias(c["case"])+" / "+alias(c["control"]),up,down])
+    if contrasts:
+        body+=f"<p>FDR &lt; {alpha}</p>"+table(
+            ["Contrast","Up","Down"] if en else ["Contraste","En hausse","En baisse"],contrasts)
+    if run.get("warnings"):
+        body+="<p>"+("Check warnings in the original report." if en else "Consultez les avertissements du rapport complet.")+"</p>"
+    body+="<p>"+("Review before sharing. Small groups may be identifiable." if en else
+                 "Vérifiez avant partage. Les petits groupes peuvent rester identifiables.")+"</p>"
+    return f"""<!doctype html><html lang="{language}"><meta charset="utf-8"><title>{title}</title>
+    <style>body{{max-width:740px;margin:6% auto;font:16px/1.6 system-ui;color:#19243e}}
+    table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;padding:8px;border-bottom:1px solid #dae1ed}}</style>
+    <h1>Oakley · {title}</h1>{body}</html>"""

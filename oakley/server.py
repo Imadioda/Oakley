@@ -1,20 +1,20 @@
 """API de bureau sur une interface de bouclage, protégée par un jeton de session."""
-import csv
-import io
 import json
 import os
 import re
 import secrets
 import shutil
 import socket
+import time
 import sys
 from pathlib import Path
 
 import uvicorn
+from starlette.concurrency import run_in_threadpool
 from fastapi import Body, FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from . import studio, tasks, jobs, plans, report, resources, progress, workspace as local_state
+from . import geneview, preferences, interop, studio, tasks, jobs, plans, report, resources, progress, workspace as local_state
 from .bulk import Study, Options
 from .demos import demo
 from .workflow import ROOT
@@ -23,14 +23,40 @@ WEB=ROOT/"desktop/web"
 TOKEN=os.environ.get("OAKLEY_TOKEN") or secrets.token_urlsafe(32)
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 app.include_router(studio.router)
+app.include_router(interop.router)
+app.include_router(preferences.router)
+
+
+# Only one-time reload credentials reach tab storage. The bearer stays in memory.
+# This map and its consumers run on the local server event loop.
+reload_tickets = {}
+
+
+@app.post("/api/session/refresh")
+async def refresh_session():
+    now=time.monotonic()
+    for key,expiry in list(reload_tickets.items()):
+        if expiry<=now:
+            del reload_tickets[key]
+    if len(reload_tickets)>=64:
+        del reload_tickets[next(iter(reload_tickets))]
+    ticket=secrets.token_urlsafe(32)
+    reload_tickets[ticket]=now+3600
+    return {"ticket":ticket,"token":TOKEN}
 
 
 @app.middleware("http")
 async def protect(req:Request, call_next):
-    if req.url.path not in ("/","/ui.css","/ui.js","/studio.js","/comparison.js","/functional.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js","/progress.js"):
+    if req.url.path not in ("/","/ui.css","/ui.js","/v5.css","/v5.js","/studio.js","/comparison.js","/functional.js","/advanced.js","/workspace.js","/library.js","/editor.js","/drafts.js","/progress.js"):
         if not secrets.compare_digest(req.headers.get("authorization","").encode(),("Bearer "+TOKEN).encode()):
-            return JSONResponse({"detail":"Session invalide"}, status_code=403)
-    result=await call_next(req)
+            ticket=req.headers.get("x-oakley-reload","")
+            if (req.url.path!="/api/session/refresh" or req.method!="POST"
+                    or reload_tickets.pop(ticket,0)<=time.monotonic()):
+                return JSONResponse({"detail":"Session invalide"}, status_code=403,
+                                    headers={"Cache-Control":"no-store"})
+        result=await call_next(req)
+    else:
+        result=await run_in_threadpool(preferences.asset,WEB,req.url.path)
     result.headers["X-Content-Type-Options"]="nosniff"
     result.headers["Cache-Control"]="no-store"
     result.headers["Content-Security-Policy"]="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
@@ -40,7 +66,13 @@ async def protect(req:Request, call_next):
 @app.exception_handler(ValueError)
 @app.exception_handler(OSError)
 async def local_error(request, exc):
-    return JSONResponse({"detail":str(exc)},status_code=400)
+    message=str(exc)
+    if preferences.settings()["language"]=="en":
+        # Only translate known diagnostic sentences. Keep file names untouched.
+        _,catalog=preferences.translations(WEB)
+        prefix,separator,detail=message.partition(" · ")
+        message=". ".join(catalog.get(s,s) for s in prefix.rstrip(".").split(". "))+separator+detail
+    return JSONResponse({"detail":message},status_code=400)
 
 
 @app.get("/")
@@ -169,6 +201,21 @@ def save(spec:Study, plan_signature:str, parent_id:str | None=None):
     return {"id":jobs.create(spec, plan_signature, parent_id)}
 
 
+@app.post("/api/studio/save-study",status_code=202)
+def save_task(spec:Study,plan_signature:str,parent_id:str|None=None):
+    return tasks.submit(save,spec,plan_signature,parent_id)
+
+
+@app.post("/api/studio/budget/{key}",status_code=202)
+def budget_task(key:str,options:Options,launch:bool=False):
+    return tasks.submit(studio.space,key,options,launch)
+
+
+@app.post("/api/studio/submit/{key}",status_code=202)
+def launch_task(key:str,options:Options):
+    return tasks.submit(launch,key,options)
+
+
 @app.post("/api/studies/{key}/pin")
 def pin_study(key: str, pinned: bool = Body(embed=True, strict=True)):
     return {"family": jobs.set_pinned(key, pinned), "pinned": pinned}
@@ -220,6 +267,11 @@ def launch(key:str, options:Options):
     return {"id":jobs.launch(key,options)}
 
 
+@app.post("/api/jobs/{key}/resume",status_code=202)
+def resume_job(key: str):
+    return {"id":jobs.resume(key)}
+
+
 @app.post("/api/jobs/{key}/cancel")
 def cancel(key:str):
     jobs.cancel(key)
@@ -265,10 +317,12 @@ def detail(key:str):
     tracking, steps = progress.snapshot(folder, job, log)
     data = {"state":state, "steps":steps, "log":log, "logs":list(logs),
             "progress":tracking, "files":[], "path":str(folder)}
+    data["resumable"] = state in ("failed","cancelled") and jobs.can_resume(folder)
     if state not in jobs.ACTIVE:
         data["files"]=[dict(name=name,size=p.stat().st_size) for name,p in files(folder)]
     if state=="completed":
         data["run"]=progress.read_record(output/"run.json")
+        data["private_summary"]=bool((progress.read_record(folder/"job.json") or {}).get("revision"))
         summary=output/"analysis/summary.json"
         if summary.exists():
             data["stats"]=progress.read_record(summary) or None
@@ -277,7 +331,10 @@ def detail(key:str):
 
 @app.get("/api/jobs/{key}/file")
 def download(key:str, name:str):
-    jobs.status(key)
+    state=jobs.status(key)
+    if state=="completed" and name=="results/oakley-private.html":
+        return Response(report.private_summary(jobs.RUNS/key,preferences.settings()["language"]),
+                        media_type="text/html",headers={"Content-Disposition":"attachment; filename=oakley-private.html"})
     path=dict(files(jobs.RUNS/key)).get(name)
     if not path:
         raise HTTPException(404,"Fichier indisponible")
@@ -306,54 +363,50 @@ def gene_table(key, contrast):
     return path
 
 
-def matching_genes(reader, search):
-    term = search.strip().casefold()
-    for row in reader:
-        if not term or term in row["gene_id"].casefold() or term in (row.get("symbol") or "").casefold():
-            yield row
+def gene_options(key,search,significant,sort,descending,exact):
+    if sort and sort not in geneview.FIELDS:
+        raise ValueError("Colonne de tri inconnue.")
+    alpha=None
+    if significant:
+        with jobs.db() as conn:
+            row=conn.execute("SELECT options FROM jobs WHERE id=?",(key,)).fetchone()
+        alpha=Options.model_validate_json(row["options"]).alpha
+    return dict(search=search,alpha=alpha,sort=sort,descending=descending,exact=exact)
 
 
 @app.get("/api/jobs/{key}/genes")
-def genes(key: str, contrast: int = Query(1, ge=1), search: str = "", offset: int = Query(0, ge=0)):
-    rows, identifiers = [], {}
-    matched = 0
-    with gene_table(key, contrast).open(encoding="utf-8", newline="") as stream:
-        reader = csv.DictReader(stream, delimiter="\t")
-        for row in matching_genes(reader, search):
-            if offset <= matched < offset + 50:
-                rows.append(row)
-            if len(identifiers) <= 100:
-                symbol = row.get("symbol")
-                identifiers[symbol if symbol and symbol != "NA" else row["gene_id"]] = None
-            matched += 1
-        total = reader.line_num - 1
-    return {"rows": rows, "total": matched, "all": total,
-            "identifiers": list(identifiers) if len(identifiers) <= 100 else None}
+def genes(key:str,contrast:int=Query(1,ge=1),search:str="",offset:int=Query(0,ge=0),
+          significant:bool=False,sort:str="",descending:bool=False,exact:bool=False):
+    path=gene_table(key,contrast)
+    return geneview.page(path,offset,**gene_options(key,search,significant,sort,descending,exact))
 
 
-def filtered_tsv(path, search):
-    with path.open(encoding="utf-8", newline="") as stream:
-        reader = csv.DictReader(stream, delimiter="\t")
-        buffer = io.StringIO()
-        writer = csv.DictWriter(buffer, fieldnames=reader.fieldnames, delimiter="\t", lineterminator="\n")
-        writer.writeheader()
-        for row in matching_genes(reader, search):
-            writer.writerow(row)
-            if buffer.tell() >= 65536:
-                yield buffer.getvalue()
-                buffer.seek(0)
-                buffer.truncate()
-        yield buffer.getvalue()
+filtered_tsv=geneview.tsv
+
+
+def gene_download(path,options,name):
+    return StreamingResponse(filtered_tsv(path,**options),media_type="text/tab-separated-values",
+                             headers={"Content-Disposition":f'attachment; filename="{name}"'})
 
 
 @app.get("/api/jobs/{key}/genes/file")
-def export_genes(key: str, contrast: int = Query(1, ge=1), search: str = ""):
-    path = gene_table(key, contrast)
-    return StreamingResponse(filtered_tsv(path, search), media_type="text/tab-separated-values",
-                             headers={"Content-Disposition": 'attachment; filename="oakley-genes.tsv"'})
+def export_genes(key:str,contrast:int=Query(1,ge=1),search:str="",significant:bool=False,
+                 sort:str="",descending:bool=False,exact:bool=False):
+    path=gene_table(key,contrast)
+    return gene_download(path,gene_options(key,search,significant,sort,descending,exact),"oakley-genes.tsv")
+
+
+@app.post("/api/jobs/{key}/genes/file")
+def export_selection(key:str,selected:list[int],contrast:int=Query(1,ge=1),sort:str="",descending:bool=False):
+    path=gene_table(key,contrast)
+    if not selected or min(selected)<1:
+        raise ValueError("Sélection invalide.")
+    options=gene_options(key,"",False,sort,descending,False)
+    return gene_download(path,dict(options,chosen=set(selected)),"oakley-selected.tsv")
 
 
 if __name__=="__main__":
+    os.umask(0o077)
     jobs.init()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))

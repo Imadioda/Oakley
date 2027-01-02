@@ -6,9 +6,10 @@
   <title>Oakley</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/ui.css">
+  <link rel="stylesheet" href="/v5.css">
 </head>
 <body>
-  <div class="topbar">
+  <div class="topbar" role="banner">
     <button id="menu" aria-label="Afficher ou masquer la navigation" aria-expanded="true" aria-controls="rail"></button>
     <nav id="crumbs" aria-label="Fil d’Ariane"></nav>
     <button id="quickFind" title="Rechercher dans Oakley (⌘ K)" aria-label="Recherche globale · ⌘ K" aria-keyshortcuts="Meta+k Control+k"></button>
@@ -25,6 +26,7 @@
     <nav id="projects" aria-label="Projets"></nav>
     <div class="railFoot">
       <button id="diskManager">Stockage local</button>
+      <button id="preferences" data-nav="preferences">Réglages</button>
       <button id="help" data-nav="help">Aide et raccourcis</button>
     </div>
   </aside>
@@ -46,6 +48,7 @@
   </dialog>
   <dialog id="draftDialog" aria-labelledby="draftTitle"></dialog>
   <div id="toast" role="alert" hidden></div>
+  <dialog id="replaceDraft" aria-labelledby="replaceTitle"></dialog>
   <dialog id="studio" aria-labelledby="studioTitle"></dialog>
   <script src="/ui.js"></script>
   <script src="/drafts.js"></script>
@@ -57,4 +60,5 @@
   <script src="/comparison.js"></script>
   <script src="/studio.js"></script>
   <script src="/functional.js"></script>
+  <script src="/v5.js"></script>
 </body></html>

@@ -26,10 +26,35 @@ def fingerprint(study):
         raise ValueError("CSV ou manifeste d’alignement inaccessible. Vérifiez les fichiers de l’expérience.") from exc
 
 
+def input_hashes(study, manifest):
+    paths = {str(f.path) for f in getattr(manifest, "files", ())
+             if f.role not in ("experiment", "samples_csv")}
+    if study.source == "bam":
+        for i in range(1, len(manifest.samples)+1):
+            folder = Path(study.bam_dir)/"samples"/f"S{i:04d}"
+            paths.update(str(folder/name) for name in ("aligned.bam", "aligned.bam.bai")
+                         if name == "aligned.bam" or (folder/name).exists())
+        paths.add(str(Path(study.bam_dir)/"run.json"))
+    return {path: digest(path) for path in sorted(paths)}
+
+
+def resources(study):
+    values = (study.gmt, study.analysis.exon_table, study.analysis.transcriptome,
+              study.analysis.gene_map)
+    return {str(Path(name).expanduser()): digest(Path(name).expanduser()) for name in values if name}
+
+
+def verify_files(plan):
+    for group in ("file_hashes", "resource_hashes"):
+        for path, expected in plan.get(group, {}).items():
+            if digest(path) != expected:
+                raise ValueError(f"Fichier modifié · {Path(path).name}. Créez une nouvelle version.")
+
+
 def snapshot(study, manifest, before):
     if fingerprint(study) != before:
         raise ValueError(CHANGED)
-    return {"source": before, "samples": [s.model_dump(mode="json") for s in manifest.samples]}
+    return {"source": before, "file_hashes": input_hashes(study, manifest), "samples": [s.model_dump(mode="json") for s in manifest.samples]}
 
 
 def signature(plan):
@@ -59,6 +84,8 @@ def changes(previous, current):
     old = {s["sample_id"]: s for s in previous["samples"]}
     new = {s["sample_id"]: s for s in current["samples"]}
     result = []
+    if previous.get("file_hashes", {}) != current.get("file_hashes", {}):
+        result.append("Empreintes des fichiers d’entrée modifiées")
     if current.get("matrix_sha256") != previous.get("matrix_sha256"):
         result.append("Comptages modifiés" if previous.get("matrix_sha256") else "Empreinte de la matrice ajoutée")
     for key in sorted(old.keys() | new.keys()):

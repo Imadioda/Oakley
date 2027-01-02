@@ -1,0 +1,59 @@
+/* Keep print and plot canvases on the paper they were generated for. */
+:root[data-theme=dark] {
+ color-scheme:dark;
+ --surface:#171d2b;--paper:#111522;--ink:#eff3fe;--muted:#b4bfd5;--line:#343f56;
+ --accent:#b0b3ff;--tint:#2f3256;--green:#73e1bd;--night:#0c1120;
+ --hover:#222b40;--status:#263249;--selected:#353961;--edge:#45516b;
+ --mint:#143d38;--ice:#203853;--amber:#493726;--red:#492a30;
+ --ok:#83e5c4;--info:#b9c9ff;--subtext:#b8c5dd;--warning:#ffd494;--error:#ffa59a
+}
+:root[data-theme=dark] .primary{background:#5653d6;color:white}
+:root[data-theme=dark] .primary:not(:disabled):hover{background:#6663e7}
+:root[data-theme=dark] :is(dialog,textarea,option){background:var(--surface);color:var(--ink)}
+:root[data-theme=dark] :is(#fnFigure,#cmpPlot,.previewPlot img,figure img,#studio svg:not([aria-hidden]),#body img){background:white;border-radius:8px;color:#19243e}
+:root[data-theme=dark] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3 5l4 4 4-4' fill='none' stroke='%23b4bfd5' stroke-width='1.5'/%3E%3C/svg%3E")}
+:root[data-theme=dark] :focus-visible{outline-color:var(--accent)}
+.preferences{max-width:820px}
+.preferences .setting{display:flex;align-items:center;justify-content:space-between;margin-top:14px;gap:12px}
+.setting select,#engine,#planFormat{max-width:205px}
+.preferences details,.nativeGrid details,#librarySelect{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.preferences summary,.nativeGrid summary{font-weight:550;cursor:pointer}
+.preferences details>label,.nativeGrid details>label,#librarySelect label{display:block;margin:16px 0 6px}
+.preferences details>button,.nativeGrid p+button{margin-top:14px}
+.preferences .tick,.nativeGrid .tick{display:flex;align-items:flex-start;gap:9px;cursor:pointer;margin:16px 0;font-weight:450;line-height:1.55}
+.tick input{margin-top:3px}
+.preferences p:empty{display:none}
+.nativeGrid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:18px;align-items:start}
+.nativeGrid>div{min-width:0}
+.nativeGrid textarea{font:13px/1.6 Menlo,Consolas,monospace;display:block;width:100%;padding:14px;resize:vertical;min-height:84px;tab-size:4;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink)}
+.nativeGrid textarea:focus{outline:2px solid var(--accent)}
+#code{height:clamp(170px,29vh,460px);margin-bottom:6px;white-space:pre}
+#nativeDrop{margin:16px 0;flex-wrap:wrap}
+#nativeMessage{flex:1;min-width:130px}
+#runList{max-height:240px;overflow:auto;margin-top:10px}
+#runList button{width:100%;border:0;border-top:1px solid var(--line);border-radius:0;justify-content:space-between;text-align:left;padding:10px 4px;flex-wrap:wrap}
+#runList small{display:block;font-weight:400;margin-top:3px}
+#nativeLog pre{max-height:210px;padding:12px;overflow-wrap:anywhere}
+#nativeLog p{margin-bottom:14px;user-select:text;-webkit-user-select:text}
+@media(max-width:1050px){.nativeGrid{display:block}}
+@media(max-height:620px){#rail{overflow-y:auto}#rail>*{flex-shrink:0}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation-duration:0.01ms!important}}
+.studyID{user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;font-size:12px}
+#replaceDraft{max-width:min(510px,94vw);padding:24px;border:1px solid var(--line);border-radius:16px;color:var(--ink)}
+#replaceDraft p{margin:14px 0 20px;line-height:1.55}
+#replaceDraft::backdrop{background:rgba(15,22,44,.48)}
+.nativeGrid [aria-current=true]{border-color:var(--accent);background:var(--tint)}
+.geneFilters,.geneActions{margin:12px 0}
+.geneFilters label{display:flex;align-items:center;gap:8px;cursor:pointer}
+.geneActions{border-top:1px solid var(--line);padding-top:12px}
+.geneActions small{flex:1 1 190px}
+#geneTable th button{background:transparent;box-shadow:none;border:0;padding:4px;min-height:32px;white-space:nowrap;font-size:inherit;color:inherit}
+#geneTable th:not([aria-sort=none]) button,#geneTable th button:hover{background:var(--tint);color:var(--accent)}
+#geneTable :is(th,td):nth-child(2){text-align:left}
+#geneTable :is(td,th){padding:8px;white-space:nowrap}
+#geneTable tr:has(input:checked){background:var(--tint)}
+#geneTable input,.geneFilters input{width:16px;height:16px;accent-color:var(--accent);vertical-align:middle;cursor:pointer}
+#diagnosticResults li{padding:7px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#diagnosticResults ul{padding:0;list-style:none}
+#diagnosticResults strong{color:var(--error,#a62727)}
+.preferences code{overflow-wrap:anywhere;user-select:all}

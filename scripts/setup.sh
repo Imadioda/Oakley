@@ -14,13 +14,22 @@ fi
 .venv/bin/python -m pip install --disable-pip-version-check --only-binary=:all: -r requirements.txt
 mkdir -p .oakley/bin
 verify() {
-    printf '%s  %s\n' "$digest" "$1" | LC_ALL=C shasum -a 256 -c -
+    if command -v shasum >/dev/null; then
+        printf '%s  %s\n' "$digest" "$1" | LC_ALL=C shasum -a 256 -c -
+    else
+        printf '%s  %s\n' "$digest" "$1" | sha256sum -c -
+    fi
 }
-if [[ ! -f "$target" ]]; then
+if [[ ! -f "$target" ]] || { [[ "${OAKLEY_REPAIR:-0}" == 1 ]] && ! verify "$target"; }; then
     tmp="$(mktemp .oakley/bin/download.XXXXXXXX)"
     trap 'rm -f "$tmp"' EXIT
     curl -fsSL --retry 2 --connect-timeout 15 --max-time 300 "$url" -o "$tmp"
     verify "$tmp"
+    if [[ -f "$target" ]]; then
+        previous="$(mktemp .oakley/bin/previous-nextflow.XXXXXXXX)"
+        cp "$target" "$previous"
+        printf 'Previous Nextflow saved in %s\n' "$previous"
+    fi
     mv "$tmp" "$target"
 else
     verify "$target"
